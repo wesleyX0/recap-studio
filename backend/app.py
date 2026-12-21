@@ -25,7 +25,7 @@ from PIL import Image
 
 from core import capcut, panels, render, script_ai, tts
 
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
@@ -472,9 +472,12 @@ def detect(slug: str, body: dict):
         _strip_cache.clear()
         job["progress"] = 0.2
         job["message"] = "Procurando os quadros..."
-        gap = {"alta": 6, "normal": 10, "baixa": 18}.get(body.get("sensitivity", "normal"), 10)
+        sens = body.get("sensitivity", "normal")
+        gap = {"alta": 6, "normal": 10, "baixa": 18}.get(sens, 10)
+        ratio = {"alta": 1.4, "normal": 1.8, "baixa": 2.5}.get(sens, 1.8)
         boxes = panels.detect_panels(strip, min_gap=int(body.get("min_gap", gap)),
-                                     min_panel=int(body.get("min_panel", 150)), tol=float(body.get("tol", 6)))
+                                     min_panel=int(body.get("min_panel", 150)), tol=float(body.get("tol", 6)),
+                                     max_ratio=float(body.get("max_ratio", ratio)))
         tiles = _write_tiles(slug, strip)
         for sub in ("scenes", "audio", "segs"):
             shutil.rmtree(d / sub, ignore_errors=True)

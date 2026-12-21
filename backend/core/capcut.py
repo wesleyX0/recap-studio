@@ -48,46 +48,59 @@ def _kf_list(prop: str, points: list[tuple[int, float]]) -> dict:
 
 # ------------------------------------------------------------------ animação
 
+# velocidade máxima do movimento: fração da altura da tela por segundo (calmo, estilo recap)
+PAN_SPEED = 0.05
+ZOOM_AMOUNT = 0.07          # zoom total ao longo da cena (7%)
+
+
 def motion(effect: str, pw: int, ph: int, W: int, H: int, dur: int) -> tuple[dict, list[dict]]:
-    """Devolve (clip inicial, keyframes) para o efeito escolhido."""
-    base = min(W / pw, H / ph)          # escala do "encaixar" do CapCut
-    fw, fh = pw * base, ph * base       # tamanho na tela com escala 1.0
-    tall = ph / pw > (H / W) * 1.35     # quadro bem mais alto que a tela
-    wide = pw / ph > (W / H) * 1.35
+    """Devolve (clip inicial, keyframes). Movimento lento e suave, do começo ao fim da cena."""
+    secs = max(0.5, dur / SEC)
+    fit = min(W / pw, H / ph)              # escala 1.0 do CapCut = imagem inteira na tela
+    fw, fh = pw * fit, ph * fit
+    cover = max(W / fw, H / fh)            # escala que preenche a tela toda
+    landscape = W >= H
+    r = ph / pw                            # altura / largura do quadro
+    frame_r = H / W
+    max_travel = PAN_SPEED * secs          # em telas (altura ou largura)
+
+    # escala base: quadros "deitados" preenchem a tela; quadros altos ficam inteiros com fundo desfocado
+    if r <= frame_r * 1.35:
+        base = cover
+    else:
+        base = 1.0
     end = max(1, dur)
     kfs: list[dict] = []
-    s0 = s1 = 1.0
+    s0 = s1 = base
     x0 = x1 = y0 = y1 = 0.0
 
-    def cover_scale(target_w: float) -> float:
-        return max(1.0, target_w / fw)
-
-    if effect in ("pan_down", "pan_up", "reveal_tb") or (tall and effect not in ("none",)):
-        # quadro alto: mostra mais largo e desce/sobe por ele
-        s0 = s1 = cover_scale(W * (0.62 if W > H else 1.0))
-        dh = fh * s0
-        span = max(0.0, (dh - H) / H)
-        y0, y1 = -span, span                     # mostra o topo, depois a base
+    tall = r > frame_r * 2.2 and effect != "none"
+    if effect in ("pan_down", "pan_up", "reveal_tb") or tall:
+        # aumenta só o bastante pra ter o que percorrer, sem passar da velocidade máxima
+        want_h = min(H * (1 + max_travel), fh * max(base, (W * (0.55 if landscape else 1.0)) / fw))
+        s0 = s1 = max(base, want_h / fh)
+        span = max(0.0, (fh * s0 - H) / H)   # unidades de meia tela: deslocamento = sobra / altura
+        y0, y1 = -span, span
         if effect == "pan_up":
             y0, y1 = y1, y0
-        if span < 0.02:                          # não tem pra onde andar: zoom leve
-            s0, s1, y0, y1 = s0, s0 * 1.12, 0.0, 0.0
-    elif effect in ("pan_lr", "pan_rl", "reveal_lr", "reveal_rl") or (wide and effect != "none"):
-        s0 = s1 = max(1.0, H / fh, 1.18)
-        dw = fw * s0
-        span = max(0.0, (dw - W) / W)
-        x0, x1 = span, -span                     # esquerda -> direita
+        if span < 0.01:
+            s1 = s0 * (1 + ZOOM_AMOUNT)
+    elif effect in ("pan_lr", "pan_rl", "reveal_lr", "reveal_rl"):
+        s0 = s1 = base * (1 + min(0.12, max_travel * 0.6))
+        span = max(0.0, (fw * s0 - W) / W)
+        span = min(span, max_travel)
+        x0, x1 = span, -span
         if effect in ("pan_rl", "reveal_rl"):
             x0, x1 = x1, x0
     elif effect == "push_in":
-        s0, s1 = 1.0, 1.15
+        s0, s1 = base, base * (1 + ZOOM_AMOUNT)
     elif effect == "pull_back":
-        s0, s1 = 1.15, 1.0
+        s0, s1 = base * (1 + ZOOM_AMOUNT), base
     elif effect == "fast_pullback":
-        s0, s1 = 1.35, 1.0
-        kfs.append(_kf_list("KFTypeScaleX", [(0, s0), (int(end * 0.35), s1), (end, s1)]))
-        kfs.append(_kf_list("KFTypeScaleY", [(0, s0), (int(end * 0.35), s1), (end, s1)]))
-        s1 = s0  # já tratado acima
+        s0, s1 = base * 1.18, base
+        kfs.append(_kf_list("KFTypeScaleX", [(0, s0), (int(end * 0.5), s1 * 1.02), (end, s1)]))
+        kfs.append(_kf_list("KFTypeScaleY", [(0, s0), (int(end * 0.5), s1 * 1.02), (end, s1)]))
+        s1 = s0
 
     if s0 != s1:
         kfs.append(_kf_list("KFTypeScaleX", [(0, s0), (end, s1)]))

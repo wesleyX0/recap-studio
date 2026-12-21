@@ -50,9 +50,52 @@ def _runs(mask: np.ndarray, value: bool):
     return runs
 
 
+def _activity(gray: np.ndarray) -> np.ndarray:
+    """Quanto "desenho" tem em cada linha: média da diferença entre pixels vizinhos.
+    Fundo liso, preto ou em degradê dá perto de zero; arte e texto dão alto."""
+    step = max(1, gray.shape[1] // 400)
+    out = np.empty(gray.shape[0], dtype=np.float32)
+    for s in range(0, gray.shape[0], 4096):
+        g = gray[s:s + 4096, ::step].astype(np.int16)
+        out[s:s + 4096] = np.abs(np.diff(g, axis=1)).mean(axis=1)
+    k = 9
+    return np.convolve(out, np.ones(k, dtype=np.float32) / k, mode="same")
+
+
+def _split_tall(act: np.ndarray, s: int, e: int, max_h: int, min_h: int) -> list[tuple[int, int]]:
+    """Divide um pedaço alto demais na linha mais "vazia" (onde um quadro termina e outro começa)."""
+    if e - s <= max_h:
+        return [(s, e)]
+    lo, hi = s + min_h, e - min_h
+    if hi <= lo:
+        return [(s, e)]
+    # média numa janela larga: prefere uma faixa vazia de verdade a uma linha solta dentro de um quadro
+    k = 41
+    smooth = np.convolve(act[s:e], np.ones(k, dtype=np.float32) / k, mode="same")
+    win = smooth[lo - s:hi - s]
+    # prefere cortar perto do meio quando há empate
+    mid = (lo + hi) / 2
+    pos = np.arange(lo, hi)
+    score = win + (np.abs(pos - mid) / (hi - lo)) * (win.mean() * 0.15 + 0.1)
+    y = int(lo + int(np.argmin(score)))
+    return _split_tall(act, s, y, max_h, min_h) + _split_tall(act, y, e, max_h, min_h)
+
+
+def _trim_quiet(act: np.ndarray, s: int, e: int, quiet: float, keep: int = 12) -> tuple[int, int]:
+    """Tira faixas vazias grandes do começo e do fim do quadro."""
+    a, b = s, e
+    while a < b - 40 and act[a] < quiet:
+        a += 1
+    while b > a + 40 and act[b - 1] < quiet:
+        b -= 1
+    return max(s, a - keep), min(e, b + keep)
+
+
 def detect_panels(strip: Image.Image, min_gap: int = 10, min_panel: int = 150,
-                  tol: float = 6.0, trim_sides: bool = True) -> list[dict]:
-    """Encontra quadros separados por faixas de cor uniforme (calhas)."""
+                  tol: float = 6.0, trim_sides: bool = True, max_ratio: float = 1.8) -> list[dict]:
+    """Encontra quadros separados por faixas de cor uniforme (calhas). Pedaços mais altos
+    que max_ratio x largura (vários quadros num fundo escuro ou em degradê) são divididos
+    nas linhas mais vazias, pra cada cena ter um quadro de tamanho bom pro vídeo."""
     gray = np.asarray(strip.convert("L"))
     blank = _blank_rows(gray, tol)
 
@@ -73,9 +116,19 @@ def detect_panels(strip: Image.Image, min_gap: int = 10, min_panel: int = 150,
             merged.append([s, e])
     merged = [m for m in merged if m[1] - m[0] >= min_panel // 2]
 
-    boxes = []
     W = strip.width
+    act = _activity(gray)
+    quiet = max(1.0, float(np.percentile(act, 20)) * 1.2)
+    pieces: list[tuple[int, int]] = []
     for y0, y1 in merged:
+        y0, y1 = _trim_quiet(act, y0, y1, quiet)
+        for a, b in _split_tall(act, y0, y1, int(W * max_ratio), int(W * 0.45)):
+            a, b = _trim_quiet(act, a, b, quiet)
+            if b - a >= min_panel // 2:
+                pieces.append((a, b))
+
+    boxes = []
+    for y0, y1 in pieces:
         x0, x1 = 0, W
         if trim_sides:
             cols = gray[y0:y1:max(1, (y1 - y0) // 400)].astype(np.float32).std(axis=0) > tol

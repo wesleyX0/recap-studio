@@ -1,11 +1,9 @@
 {
-  "version": "2.2.0",
+  "version": "2.3.0",
   "notes": [
-    "Exportar direto para dentro do CapCut: o projeto aparece pronto na tela inicial, com imagens animadas, narração, legendas e música",
-    "Saiu a prévia e o MP4",
-    "Roteiro em português corrigido: o app confere o idioma e traduz o que vier errado",
-    "Narração até 6x mais rápida",
-    "Painel da cena com imagem grande e botões anterior/próxima; cortes numa aba separada"
+    "Cortes menores: quadros grandes com vários painéis agora viram várias cenas, cada uma do tamanho certo pro vídeo",
+    "Movimento mais lento e suave, no ritmo dos canais de recap (zoom de 7% e pan devagar ao longo da cena)",
+    "Quadros deitados preenchem a tela; quadros altos aparecem inteiros com fundo desfocado e descem devagar"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -15,7 +13,7 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "acc91a682a5a7adaf1100942d6c010f91a7479cdcfaf488874c084eabe84705b"
+      "sha256": "37fae62d5d69bae191f3599c6001efdbdbcb8b92bf59e905be517829c6ae13d8"
     },
     {
       "path": "backend/core/__init__.py",
@@ -35,7 +33,7 @@
     {
       "path": "backend/core/capcut.py",
       "url": "../backend/core/capcut.py",
-      "sha256": "d4f0735df01cc0987b899db32af0cbb4b579705e7601d57fff8938aba6db0031"
+      "sha256": "69d0f5b2c267cf8f8fa6ff71586993710626a978c8a1a2c59521ff65ac1635df"
     },
     {
       "path": "backend/core/ff.py",
@@ -45,7 +43,7 @@
     {
       "path": "backend/core/panels.py",
       "url": "../backend/core/panels.py",
-      "sha256": "646efc4242523ecce37247f22586b0f11dd0ce30363958787a68cbcd19d36c74"
+      "sha256": "14293d026e87cad299e634be646f7e410c6f162214d7f91227e9b536b233e3e4"
     },
     {
       "path": "backend/core/render.py",
@@ -100,7 +98,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "51c4dc331e9f834f6c069b130fdb704293beeb43f8acdd29fb6f3aae346f49b3"
+      "sha256": "dbb0673960b73a821efe4d60fad04da58129fbf56d01bc8a99424fb4644525d2"
     },
     {
       "path": "app/preload.js",
