@@ -1,7 +1,8 @@
 {
-  "version": "2.5.1",
+  "version": "2.5.2",
   "notes": [
-    "Corrige o erro 404 do Gemini: o Google desativou o modelo antigo e agora o app escolhe sozinho o melhor modelo Flash da sua chave"
+    "Corrige o erro 404 do Gemini: o app escolhe sozinho o melhor modelo Flash da sua chave",
+    "Erros agora ficam salvos em Documentos\\Recap Studio\\erros.log, pra facilitar o suporte"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -11,7 +12,7 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "d34327e1261c244299b5fb8b2a6ee1461334632ef690fee47cecf2cfbfb67f70"
+      "sha256": "bcddae2dbf4340fcc7e7335494a976965341dda5774df326e18d709c32a8f1d0"
     },
     {
       "path": "backend/core/__init__.py",
@@ -96,7 +97,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "7538c894b4a75a1643f3f5fc0616ab6aac01ffcdf7218c5dd29c672077d44b1a"
+      "sha256": "e7feec61deb751fabe73bd90a17740cae444c47e9a9a170539addc6ccb33fc51"
     },
     {
       "path": "app/preload.js",

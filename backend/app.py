@@ -25,7 +25,7 @@ from PIL import Image
 
 from core import capcut, panels, render, script_ai, tts
 
-VERSION = "2.5.1"
+VERSION = "2.5.2"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
@@ -158,6 +158,19 @@ def check_cancel(job: dict) -> None:
         raise JobCancelled()
 
 
+def log_error(where: str, e: BaseException) -> None:
+    """Guarda o erro em Documentos\\Recap Studio\\erros.log (pra ajudar no suporte sem precisar de print)."""
+    try:
+        f = DATA / "erros.log"
+        if f.exists() and f.stat().st_size > 300_000:
+            f.write_text(f.read_text(encoding="utf-8", errors="replace")[-150_000:], encoding="utf-8")
+        with f.open("a", encoding="utf-8") as h:
+            h.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} · v{VERSION} · {where}\n")
+            h.write("".join(traceback.format_exception(type(e), e, e.__traceback__))[-4000:])
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def start_job(fn, *args) -> str:
     jid = uuid.uuid4().hex[:10]
     jobs[jid] = {"id": jid, "status": "running", "progress": 0.0, "message": "Começando...",
@@ -172,6 +185,7 @@ def start_job(fn, *args) -> str:
             jobs[jid]["status"] = "cancelled"
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
+            log_error(getattr(fn, "__name__", "job"), e)
             jobs[jid]["status"] = "error"
             jobs[jid]["error"] = str(e)
     threading.Thread(target=run, daemon=True).start()
@@ -670,6 +684,7 @@ def start_reader(slug: str) -> None:
         except script_ai.Cancelled:
             pass
         except Exception as e:  # noqa: BLE001
+            log_error("leitura", e)
             st["error"] = str(e)
         finally:
             st["running"] = False
