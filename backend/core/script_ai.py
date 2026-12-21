@@ -4,6 +4,7 @@ import io
 import json
 import re
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -90,7 +91,7 @@ def list_models(key: str) -> list[str]:
                   if "generateContent" in m.get("supportedGenerationMethods", []))
 
 
-_BAD = ("lite", "image", "tts", "live", "audio", "embed", "exp", "computer", "robotics", "native", "veo", "imagen")
+_BAD = ("image", "tts", "live", "audio", "embed", "exp", "computer", "robotics", "native", "veo", "imagen", "learnlm", "gemma")
 
 
 def _ver(name: str) -> tuple:
@@ -98,22 +99,41 @@ def _ver(name: str) -> tuple:
     return (float(m.group(1)) if m else 0.0,)
 
 
+def rank_models(names: list[str]) -> list[str]:
+    """Modelos em ordem de preferência: Flash estável mais novo, Flash-Lite (cota grátis maior), depois o resto."""
+    ok = [n for n in names if "gemini" in n and not any(b in n for b in _BAD)]
+    def group(n):
+        lite, prev = "lite" in n, ("preview" in n or "latest" in n)
+        if "flash" in n and not lite and not prev and re.fullmatch(r"gemini-[\d.]+-flash", n):
+            return 0
+        if "flash" in n and lite and not prev:
+            return 1
+        if n in ("gemini-flash-latest", "gemini-flash-lite-latest"):
+            return 2
+        if "flash" in n:
+            return 3
+        return 4 if "pro" not in n else 5
+    return sorted(ok, key=lambda n: (group(n), -_ver(n)[0], n))
+
+
 def pick_model(names: list[str]) -> str | None:
-    """Escolhe o melhor modelo Flash disponível pra essa chave (o Google aposenta modelos antigos)."""
-    flash = [n for n in names if "gemini" in n and "flash" in n and not any(b in n for b in _BAD)]
-    stable = [n for n in flash if "preview" not in n and "latest" not in n and re.fullmatch(r"gemini-[\d.]+-flash", n)]
-    if stable:
-        return max(stable, key=_ver)
-    if "gemini-flash-latest" in flash:
-        return "gemini-flash-latest"
-    prev = [n for n in flash if "latest" not in n]
-    if prev:
-        return max(prev, key=lambda n: (_ver(n), n))
-    rest = [n for n in names if "gemini" in n and not any(b in n for b in _BAD)]
-    return max(rest, key=_ver) if rest else None
+    r = rank_models(names)
+    return r[0] if r else None
 
 
 model_fix: dict[str, str] = {}   # modelo que deu 404 -> modelo que funcionou (o app salva nas configurações)
+_gone: set[str] = set()          # modelos aposentados (404)
+_exhausted: dict[str, float] = {}  # modelo -> hora em que a cota grátis do dia acabou
+_models_cache: dict[str, tuple[float, list[str]]] = {}
+
+
+def _available(key: str) -> list[str]:
+    hit = _models_cache.get(key)
+    if hit and time.time() - hit[0] < 3600:
+        return hit[1]
+    r = rank_models(list_models(key))
+    _models_cache[key] = (time.time(), r)
+    return r
 
 
 def resolve_model(key: str, model: str) -> str:
@@ -126,6 +146,22 @@ def resolve_model(key: str, model: str) -> str:
         raise RuntimeError("Sua chave do Gemini não tem nenhum modelo disponível.")
     model_fix[model] = got
     return got
+
+
+def _candidates(key: str, asked: str) -> list[str]:
+    """O modelo escolhido primeiro; se ele sumir ou a cota do dia acabar, os outros da chave."""
+    first = model_fix.get(asked, asked)
+    if first in ("", "auto"):
+        first = model_fix.get("auto")
+    try:
+        rest = _available(key)
+    except Exception:  # noqa: BLE001
+        rest = []
+    out = []
+    for m in ([first] if first else []) + rest:
+        if m and m not in out and m not in _gone and time.time() - _exhausted.get(m, 0) > 6 * 3600:
+            out.append(m)
+    return out
 
 
 def _img_part(img: Image.Image, max_side: int = 768) -> dict:
@@ -350,11 +386,14 @@ def translate(provider: str, cfg: dict, items: dict[int, str], lang: str, stop=N
         return {}
 
 
-_no_extra: set[str] = set()   # modelos que recusaram as opções de velocidade
+_think: dict[str, dict | None] = {}   # nível de "pensamento" que cada modelo aceitou
+_no_media: set[str] = set()
 
 
 def _thinking(model: str) -> dict | None:
     """Desliga (ou reduz ao mínimo) o "pensamento" do modelo: pra narração ele só deixa tudo lento."""
+    if model in _think:
+        return _think[model]
     m = model.lower()
     if "2.5" in m or "2.0" in m:
         return None if "pro" in m else {"thinkingBudget": 0}
@@ -363,45 +402,94 @@ def _thinking(model: str) -> dict | None:
     return {"thinkingLevel": "minimal"}
 
 
+def _err_kind(msg: str) -> str:
+    low = msg.lower()
+    if " 404" in msg:
+        return "gone"
+    if " 429" in msg:
+        return "day" if ("per day" in low or "perday" in low or "per_day" in low or "requests per day" in low) else "minute"
+    if " 503" in msg or " 500" in msg or " 502" in msg or " 504" in msg or "timed out" in low:
+        return "busy"
+    if " 400" in msg and "thinking" in low:
+        return "thinking"
+    if " 400" in msg and "media" in low:
+        return "media"
+    return "other"
+
+
+def _sleep(secs: float, stop) -> None:
+    end = time.time() + secs
+    while time.time() < end:
+        if stop and stop():
+            raise Cancelled()
+        time.sleep(0.25)
+
+
 def _gemini(cfg: dict, parts: list[dict], stop=None, temperature: float = 0.8, images: bool = False) -> dict:
     key, asked = cfg.get("gemini_key", "").strip(), (cfg.get("gemini_model") or "auto").strip()
     if not key:
         raise RuntimeError("Coloque sua chave do Gemini em Configurações.")
-    model = resolve_model(key, asked)
-    gen = {"temperature": temperature, "responseMimeType": "application/json"}
-    if model not in _no_extra:
-        th = _thinking(model)
-        if th:
-            gen["thinkingConfig"] = th
-        if images:
-            gen["mediaResolution"] = "MEDIA_RESOLUTION_MEDIUM"
-    body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": gen}
-    url = f"{API}/models/{model}:generateContent?key={key}"
-    try:
-        try:
-            data = _post(url, body, stop=stop)
-        except RuntimeError as e:
-            if " 404" not in str(e) or asked in model_fix:
+    models = _candidates(key, asked)
+    if not models:
+        if _exhausted:
+            raise RuntimeError("A cota grátis de hoje do Gemini acabou em todos os modelos da sua chave. "
+                               "O Google libera de novo amanhã. Enquanto isso, dá pra usar o Ollama (IA no seu PC).")
+        raise RuntimeError("Não achei nenhum modelo do Gemini na sua chave. Confira a chave em Configurações.")
+    last = None
+    for model in models:
+        busy = 0
+        for _ in range(6):
+            gen = {"temperature": temperature, "responseMimeType": "application/json"}
+            th = _thinking(model)
+            if th:
+                gen["thinkingConfig"] = th
+            if images and model not in _no_media:
+                gen["mediaResolution"] = "MEDIA_RESOLUTION_MEDIUM"
+            body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": gen}
+            url = f"{API}/models/{model}:generateContent?key={key}"
+            try:
+                data = _post(url, body, stop=stop)
+            except RuntimeError as e:
+                last = e
+                kind = _err_kind(str(e))
+                if kind == "thinking" and th:
+                    # ex.: "Thinking level MINIMAL is not supported" -> tenta "low", e depois sem a opção
+                    _think[model] = {"thinkingLevel": "low"} if th.get("thinkingLevel") == "minimal" else None
+                    continue
+                if kind == "media" and "mediaResolution" in gen:
+                    _no_media.add(model)
+                    continue
+                if kind == "busy" and busy < 2:
+                    busy += 1
+                    _sleep(4 * busy, stop)
+                    continue
+                if kind == "gone":
+                    _gone.add(model)
+                    if asked in (model, model_fix.get(asked)):
+                        model_fix.pop(asked, None)
+                    break
+                if kind == "day":
+                    _exhausted[model] = time.time()
+                    break
+                if kind == "busy":
+                    break                       # sobrecarregado: tenta outro modelo
                 raise
-            # modelo aposentado pelo Google: troca sozinho pelo melhor Flash disponível
-            got = pick_model([m for m in list_models(key) if m != model])
-            if not got:
-                raise RuntimeError("O modelo do Gemini foi desativado pelo Google e não achei outro na sua chave.") from None
-            model_fix[asked] = got
-            return _gemini(cfg, parts, stop, temperature, images)
-    except RuntimeError as e:
-        if " 400" in str(e) and ("thinking" in str(e).lower() or "media" in str(e).lower()) and model not in _no_extra:
-            _no_extra.add(model)       # modelo não aceita: tenta de novo sem as opções
-            gen.pop("thinkingConfig", None)
-            gen.pop("mediaResolution", None)
-            data = _post(url, body, stop=stop)
-        else:
-            raise
-    try:
-        txt = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"] if not p.get("thought"))
-        return json.loads(txt)
-    except (KeyError, IndexError, json.JSONDecodeError):
-        raise RuntimeError(f"Resposta inesperada do Gemini: {str(data)[:500]}") from None
+            else:
+                if asked in ("", "auto"):
+                    model_fix[asked] = model
+                elif model != asked and asked in _gone:
+                    model_fix[asked] = "auto"   # o escolhido foi aposentado: o app passa a escolher sozinho
+                try:
+                    txt = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"] if not p.get("thought"))
+                    return json.loads(txt)
+                except (KeyError, IndexError, json.JSONDecodeError):
+                    raise RuntimeError(f"Resposta inesperada do Gemini: {str(data)[:500]}") from None
+    if last and _err_kind(str(last)) == "day":
+        raise RuntimeError("A cota grátis de hoje do Gemini acabou em todos os modelos da sua chave. "
+                           "O Google libera de novo amanhã. Enquanto isso, dá pra usar o Ollama (IA no seu PC).")
+    if last and _err_kind(str(last)) == "busy":
+        raise RuntimeError("Os servidores do Gemini estão sobrecarregados agora. Tente de novo em alguns minutos.")
+    raise last or RuntimeError("Não consegui usar o Gemini.")
 
 
 def _ollama(cfg: dict, parts: list[dict], lang: str = "pt", stop=None, schema: dict | None = None,

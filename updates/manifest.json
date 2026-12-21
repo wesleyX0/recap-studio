@@ -1,8 +1,9 @@
 {
-  "version": "2.6.0",
+  "version": "2.6.1",
   "notes": [
-    "Nova etapa: Thumbnail e título. A IA cria 3 thumbnails, 5 títulos, descrição, hashtags e tags, tudo em volta do mesmo gancho do capítulo",
-    "Dá pra trocar o texto, a cor, o estilo e a cena da thumbnail, e salvar tudo pronto pro YouTube"
+    "Corrige a leitura e o roteiro com o Gemini: o app agora se adapta sozinho ao modelo novo do Google",
+    "Quando a cota grátis do dia acaba num modelo, o app troca sozinho para outro modelo da sua chave",
+    "Gasta bem menos pedidos por capítulo, pra cota grátis render mais"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -12,7 +13,7 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "7742553e69a13579f49affa8739b41d87db04163bd5010fbf7756181f1c46c9c"
+      "sha256": "e91acd6ec46c94ccf0f40c21c3a2aca614e8fd47fe8273d37d5aa5556fd0457a"
     },
     {
       "path": "backend/core/__init__.py",
@@ -67,7 +68,7 @@
     {
       "path": "backend/core/script_ai.py",
       "url": "../backend/core/script_ai.py",
-      "sha256": "26624f744ee7c3fdfb6ae695fce0eca63b99c1c6c03129ad4ff587fe36cad727"
+      "sha256": "0656ecc80185304d8af1fc050b81b1d959423f5c8f6495d4b71d162f5eedf497"
     },
     {
       "path": "backend/core/tts.py",
@@ -112,7 +113,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "8c08d547f3669636e70bb8e3d00d3cce458b9cc0c8e294d63dae567b2dd650ca"
+      "sha256": "a0b79bf20313dbc90cabf05c64c6960305f53f275cd3ec47683c19bc0048a079"
     },
     {
       "path": "app/preload.js",

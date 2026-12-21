@@ -25,7 +25,7 @@ from PIL import Image
 
 from core import capcut, panels, promo, render, script_ai, tts
 
-VERSION = "2.6.0"
+VERSION = "2.6.1"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
@@ -596,12 +596,12 @@ def ai_ready(cfg: dict) -> bool:
 
 
 def read_batch_size(cfg: dict) -> int:
-    return 2 if cfg.get("provider") == "ollama" else 12
+    return 2 if cfg.get("provider") == "ollama" else 30
 
 
 def read_parallel(cfg: dict) -> int:
     """O Gemini aguenta vários pedidos ao mesmo tempo; o Ollama no PC é um de cada vez."""
-    return 1 if cfg.get("provider") == "ollama" else 4
+    return 1 if cfg.get("provider") == "ollama" else 2
 
 
 def unread(p: dict, ids: set | None = None) -> list[tuple[int, dict]]:
@@ -749,7 +749,7 @@ def make_script(slug: str, body: dict):
             mem_f = series_file(p["series"])
             memory = mem_f.read_text(encoding="utf-8") if mem_f.exists() else ""
             todo = [(n, s) for n, s in enumerate(p["scenes"], 1) if s["id"] in todo_ids]
-            batch = 80 if provider != "ollama" else 24
+            batch = 150 if provider != "ollama" else 24
             previous = ""
             for b in range(0, len(todo), batch):
                 check_cancel(job)
