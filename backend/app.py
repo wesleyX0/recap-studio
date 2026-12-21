@@ -23,9 +23,9 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-from core import capcut, panels, render, script_ai, tts
+from core import capcut, panels, promo, render, script_ai, tts
 
-VERSION = "2.5.2"
+VERSION = "2.6.0"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
@@ -1032,6 +1032,195 @@ def get_srt(slug: str):
 
 
 # ---------------------------------------------------------------- tarefas
+
+# ---------------------------------------------------------------- YouTube: thumbnail, título, descrição
+
+THUMB_PRESETS = [("impacto", "amarelo"), ("dupla", "vermelho"), ("close", "ciano")]
+
+
+def promo_dir(slug: str) -> Path:
+    d = pdir(slug) / "youtube"
+    d.mkdir(exist_ok=True)
+    return d
+
+
+def load_promo(slug: str) -> dict | None:
+    f = promo_dir(slug) / "promo.json"
+    if not f.exists():
+        return None
+    try:
+        return json.loads(f.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return None
+
+
+def save_promo(slug: str, pr: dict) -> None:
+    f = promo_dir(slug) / "promo.json"
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(pr, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, f)
+
+
+def promo_view(slug: str, pr: dict | None) -> dict | None:
+    if not pr:
+        return None
+    pr = json.loads(json.dumps(pr))
+    for i, t in enumerate(pr.get("thumbs", [])):
+        t["url"] = f"/files/{slug}/youtube/thumb_{i}.jpg?v={t.get('v', 0)}"
+    return pr
+
+
+def render_promo_thumb(slug: str, p: dict, pr: dict, i: int) -> None:
+    t = pr["thumbs"][i]
+    by_id = {s["id"]: s for s in p["scenes"]}
+    imgs = [scene_img(slug, by_id[x]) for x in t.get("scenes", []) if x in by_id][:2]
+    im = promo.render_thumb(imgs, t.get("text", ""), t.get("hl", ""), t.get("style", "impacto"), t.get("color", "amarelo"))
+    im.save(promo_dir(slug) / f"thumb_{i}.jpg", quality=92)
+    t["v"] = int(time.time() * 1000)
+
+
+def rank_scenes(slug: str, p: dict, prefer: list[int]) -> list[str]:
+    """Cenas pra thumbnail: as que a IA escolheu (se forem bonitas) + as mais chamativas do capítulo."""
+    scores = {}
+    for s in p["scenes"]:
+        if s.get("skip"):
+            continue
+        t = pdir(slug) / "scenes" / f"{s['id']}_t.jpg"
+        try:
+            im = Image.open(t) if t.exists() else scene_img(slug, s)
+            scores[s["id"]] = promo.visual_score(im)
+        except Exception:  # noqa: BLE001
+            pass
+    if not scores:
+        return []
+    good = sorted(scores.values())[len(scores) // 3]          # pelo menos acima do terço mais fraco
+    out = []
+    for n in prefer:
+        sid = p["scenes"][n - 1]["id"]
+        if sid in scores and scores[sid] >= good and sid not in out:
+            out.append(sid)
+    for sid in sorted(scores, key=scores.get, reverse=True):
+        if sid not in out:
+            out.append(sid)
+    return out
+
+
+@app.get("/api/projects/{slug}/promo")
+def get_promo(slug: str):
+    load(slug)
+    return {"promo": promo_view(slug, load_promo(slug)), "styles": promo.STYLES, "colors": list(promo.COLORS)}
+
+
+@app.post("/api/projects/{slug}/promo")
+def make_promo(slug: str, body: dict):
+    extra = str(body.get("extra") or "")
+
+    def work(job):
+        cfg = load_settings()
+        stop = lambda: bool(job.get("cancel"))  # noqa: E731
+        provider = cfg.get("provider", "gemini")
+        if not ai_ready(cfg):
+            raise RuntimeError("Configure a IA (Gemini ou Ollama) em Configurações primeiro.")
+        p = load(slug)
+        if not p["scenes"]:
+            raise RuntimeError("Corte as cenas do capítulo primeiro.")
+        try:
+            stop_reader(slug)
+            missing = unread(p)
+            if missing:
+                def prog(d, t):
+                    job["message"] = f"Lendo o capítulo... {d} de {t}"
+                    job["progress"] = d / t * 0.6
+                read_missing(slug, None, stop, prog)
+                p = load(slug)
+            job["message"] = "Criando títulos, descrição e textos da thumbnail..."
+            job["progress"] = 0.65
+            pkg = None
+            for attempt in range(3):
+                try:
+                    pkg = promo.generate(provider, cfg, p, p.get("lang", "pt"), extra, stop)
+                    break
+                except RuntimeError as e:
+                    if "429" in str(e) and attempt < 2:
+                        job["message"] = "Limite da IA por minuto, esperando 30s..."
+                        for _ in range(60):
+                            check_cancel(job)
+                            time.sleep(0.5)
+                        continue
+                    raise
+        except script_ai.Cancelled:
+            raise JobCancelled() from None
+        check_cancel(job)
+        job["message"] = "Montando as thumbnails..."
+        job["progress"] = 0.85
+        ranked = rank_scenes(slug, p, pkg["scenes"])
+        texts = pkg["thumb_texts"]
+        thumbs = []
+        for i, (style, color) in enumerate(THUMB_PRESETS):
+            sc = ranked[i:i + 1] + ranked[(i + 3) % max(1, len(ranked)):(i + 3) % max(1, len(ranked)) + 1] if ranked else []
+            thumbs.append({"scenes": sc, "text": texts[i % len(texts)], "hl": pkg["highlight"][i % len(texts)],
+                           "style": style, "color": color})
+        pr = {**pkg, "thumbs": thumbs, "title": 0, "thumb": 0, "ranked": ranked[:24], "created": time.time()}
+        for i in range(len(thumbs)):
+            check_cancel(job)
+            render_promo_thumb(slug, p, pr, i)
+        save_promo(slug, pr)
+        return {"ok": True}
+    return {"job": start_job(work)}
+
+
+@app.put("/api/projects/{slug}/promo")
+def edit_promo(slug: str, body: dict):
+    pr = load_promo(slug)
+    if not pr:
+        raise HTTPException(404, "Gere o pacote do YouTube primeiro.")
+    for k in ("titles", "description", "hashtags", "tags", "title", "thumb"):
+        if k in body:
+            pr[k] = body[k]
+    save_promo(slug, pr)
+    return {"promo": promo_view(slug, pr)}
+
+
+@app.post("/api/projects/{slug}/promo/thumb")
+def edit_promo_thumb(slug: str, body: dict):
+    pr = load_promo(slug)
+    if not pr:
+        raise HTTPException(404, "Gere o pacote do YouTube primeiro.")
+    i = int(body.get("i", 0))
+    if not 0 <= i < len(pr["thumbs"]):
+        raise HTTPException(400, "Thumbnail inválida")
+    t = pr["thumbs"][i]
+    for k in ("scenes", "text", "hl", "style", "color"):
+        if k in body:
+            t[k] = body[k]
+    if t.get("style") not in promo.STYLES:
+        t["style"] = "impacto"
+    if t.get("color") not in promo.COLORS:
+        t["color"] = "amarelo"
+    render_promo_thumb(slug, load(slug), pr, i)
+    save_promo(slug, pr)
+    return {"promo": promo_view(slug, pr)}
+
+
+@app.post("/api/projects/{slug}/promo/save")
+def save_promo_files(slug: str, body: dict):
+    """Salva a thumbnail escolhida e um .txt com título, descrição e tags, prontos pra subir no YouTube."""
+    pr = load_promo(slug)
+    if not pr:
+        raise HTTPException(404, "Gere o pacote do YouTube primeiro.")
+    d = promo_dir(slug)
+    ti = int(pr.get("thumb", 0))
+    src = d / f"thumb_{ti}.jpg"
+    if src.exists():
+        shutil.copyfile(src, d / "thumbnail.jpg")
+    titles = pr.get("titles") or [""]
+    title = titles[min(int(pr.get("title", 0)), len(titles) - 1)]
+    txt = (f"TÍTULO\n{title}\n\nDESCRIÇÃO\n{promo.full_description(pr)}\n\n"
+           f"TAGS (cole no campo Tags do YouTube)\n{', '.join(pr.get('tags') or [])}\n\n"
+           f"OUTROS TÍTULOS\n" + "\n".join(t for t in titles if t != title) + "\n")
+    (d / "titulo e descricao.txt").write_text(txt, encoding="utf-8")
+    return {"folder": str(d), "thumbnail": str(d / "thumbnail.jpg")}
+
 
 @app.get("/api/jobs/{jid}")
 def job_status(jid: str):

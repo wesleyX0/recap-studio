@@ -1,8 +1,8 @@
 {
-  "version": "2.5.2",
+  "version": "2.6.0",
   "notes": [
-    "Corrige o erro 404 do Gemini: o app escolhe sozinho o melhor modelo Flash da sua chave",
-    "Erros agora ficam salvos em Documentos\\Recap Studio\\erros.log, pra facilitar o suporte"
+    "Nova etapa: Thumbnail e título. A IA cria 3 thumbnails, 5 títulos, descrição, hashtags e tags, tudo em volta do mesmo gancho do capítulo",
+    "Dá pra trocar o texto, a cor, o estilo e a cena da thumbnail, e salvar tudo pronto pro YouTube"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -12,12 +12,22 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "bcddae2dbf4340fcc7e7335494a976965341dda5774df326e18d709c32a8f1d0"
+      "sha256": "7742553e69a13579f49affa8739b41d87db04163bd5010fbf7756181f1c46c9c"
     },
     {
       "path": "backend/core/__init__.py",
       "url": "../backend/core/__init__.py",
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "backend/core/assets/Anton-OFL.txt",
+      "url": "../backend/core/assets/Anton-OFL.txt",
+      "sha256": "ee67e6ee22790b7929f1a3769ca2801d565c64b5a9096942c1adf5596de9c9e4"
+    },
+    {
+      "path": "backend/core/assets/Anton-Regular.ttf",
+      "url": "../backend/core/assets/Anton-Regular.ttf",
+      "sha256": "a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab"
     },
     {
       "path": "backend/core/assets/capcut_content.json",
@@ -45,6 +55,11 @@
       "sha256": "14293d026e87cad299e634be646f7e410c6f162214d7f91227e9b536b233e3e4"
     },
     {
+      "path": "backend/core/promo.py",
+      "url": "../backend/core/promo.py",
+      "sha256": "09d6525e80f581495763af330d5d02860b53e2f7267a35bf383822dc11fa10c1"
+    },
+    {
       "path": "backend/core/render.py",
       "url": "../backend/core/render.py",
       "sha256": "f2c38d0ce75b70e2b5dcf66e4b6f6d4abcaa64d659a3ce1a0b1d621927c09042"
@@ -62,12 +77,12 @@
     {
       "path": "backend/static/app.css",
       "url": "../backend/static/app.css",
-      "sha256": "4129603875e9385bd0a5fd4f9adb0450167ecd2e6cf1cc3a4071e700e7de2813"
+      "sha256": "302fbcb5e78a3379dfdb3350742c4f14cb13aa7fd3f1369cca27ee405a01150a"
     },
     {
       "path": "backend/static/app.js",
       "url": "../backend/static/app.js",
-      "sha256": "d9f5ec69a8c2e172828df866b1198100fd184210b7a7f5782542ba2367b09fc8"
+      "sha256": "aa0b8fa7ce9963c8eb88c181be20032412fa6cfe33c00ec1284eea0abd0e7754"
     },
     {
       "path": "backend/static/icon.png",
@@ -97,7 +112,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "e7feec61deb751fabe73bd90a17740cae444c47e9a9a170539addc6ccb33fc51"
+      "sha256": "8c08d547f3669636e70bb8e3d00d3cce458b9cc0c8e294d63dae567b2dd650ca"
     },
     {
       "path": "app/preload.js",

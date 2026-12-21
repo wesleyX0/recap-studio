@@ -489,3 +489,43 @@ td.c-img img { width: 76px; height: 96px; }
 .readpill .spin { width: 12px; height: 12px; }
 .readpill.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
 .readpill.warn { color: #d97706; background: color-mix(in srgb, #d97706 12%, transparent); cursor: pointer; }
+
+/* ---------- YouTube: thumbnail, títulos e descrição ---------- */
+.tool.yt .n { background: #ff2e2e22; color: #ff3b3b; }
+.yt-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(340px, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 0; width: 100%; }
+#ytBody { overflow: hidden; }
+.yt-grid > .mbody:first-child { border-right: 1px solid var(--line); }
+.yt-right { background: var(--surface-2); }
+.yt-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 40px 20px; }
+.yt-empty h3 { margin: 4px 0 0; font-size: 20px; }
+.yt-empty .bar { height: 6px; border-radius: 99px; background: var(--soft); overflow: hidden; }
+.yt-empty .bar i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
+.yt-hero { width: 64px; height: 64px; border-radius: 18px; display: grid; place-items: center; background: var(--accent-50); color: var(--accent-600); }
+.yt-big { position: relative; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #000; box-shadow: var(--shadow); }
+.yt-big img { width: 100%; height: 100%; object-fit: cover; display: block; transition: opacity .2s; }
+.yt-big.busy img { opacity: .45; }
+.yt-big.busy::after { content: ''; position: absolute; inset: 0; margin: auto; width: 34px; height: 34px; border-radius: 50%; border: 3px solid #fff6; border-top-color: #fff; animation: spin .8s linear infinite; }
+.yt-vars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
+.yt-var { border: 2px solid transparent; border-radius: 10px; padding: 0; background: none; cursor: pointer; overflow: hidden; position: relative; }
+.yt-var img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; }
+.yt-var span { position: absolute; left: 6px; top: 6px; font-size: 11px; font-weight: 650; padding: 2px 7px; border-radius: 99px; background: #000b; color: #fff; display: inline-flex; gap: 4px; align-items: center; }
+.yt-var.on { border-color: var(--accent); }
+.yt-colors { display: flex; gap: 8px; height: 36px; align-items: center; }
+.yt-col { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--surface); box-shadow: 0 0 0 1px var(--line-2); cursor: pointer; }
+.yt-col.on { box-shadow: 0 0 0 2px var(--accent); }
+.yt-scenes { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; }
+.yt-sc { flex: none; width: 92px; height: 92px; border-radius: 9px; overflow: hidden; border: 2px solid transparent; padding: 0; background: var(--soft); cursor: pointer; }
+.yt-sc img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.yt-sc.used { border-color: var(--line-3); }
+.yt-sc.on { border-color: var(--accent); }
+.yt-hook { display: flex; gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--accent-50); color: var(--accent-600); margin-bottom: 16px; }
+.yt-hook div { display: flex; flex-direction: column; gap: 2px; }
+.yt-hook span { color: var(--text); font-size: 13px; line-height: 1.45; }
+.yt-titles { display: flex; flex-direction: column; gap: 8px; }
+.yt-title { display: grid; grid-template-columns: 18px 1fr auto; grid-template-rows: auto auto; gap: 2px 10px; align-items: start; padding: 10px 10px 8px 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--surface); cursor: pointer; }
+.yt-title.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.yt-title textarea { border: 0; background: transparent; resize: none; font: inherit; font-weight: 600; color: var(--text); line-height: 1.4; outline: none; padding: 0; }
+.yt-title small { grid-column: 2; color: var(--faint); font-size: 11px; }
+.yt-title .btn { grid-row: 1; grid-column: 3; }
+.yt-radio { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--line-3); margin-top: 2px; }
+.yt-title.on .yt-radio { border: 5px solid var(--accent); }

@@ -48,6 +48,8 @@ const IC = {
   book: '<path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2zM4 5v16"/>',
   cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
   music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/>',
+  yt: '<rect x="2.5" y="5" width="19" height="14" rx="4"/><path d="M10 9.2v5.6l4.8-2.8z" fill="currentColor"/>',
   sub: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15h4M13 15h4M7 11h10"/>',
 };
 const icon = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24">${IC[n] || ''}</svg>`;
@@ -370,12 +372,13 @@ function renderToolbar() {
     <button class="tool" data-step="cut"><span class="n">2</span>Cortar cenas</button><span class="tsep"></span>
     <button class="tool" data-step="script"><span class="n">3</span>Roteiro com IA</button><span class="tsep"></span>
     <button class="tool" data-step="voice"><span class="n">4</span>Narração</button><span class="tsep"></span>
-    <button class="tool" data-step="fx"><span class="n">5</span>Efeitos</button>
+    <button class="tool" data-step="fx"><span class="n">5</span>Efeitos</button><span class="tsep"></span>
+    <button class="tool yt" data-step="yt"><span class="n">${icon('yt', 'sm')}</span>Thumbnail e título</button>
     <div class="grow"></div>
     <span class="readpill hidden" id="readPill"></span>
     <span class="muted" id="totalDur" style="font-size:12px;display:flex;gap:6px;align-items:center"></span>`;
   pollReading();
-  $$('.tool', tb).forEach(b => b.onclick = () => ({ import: importDialog, cut: cutDialog, script: scriptDialog, voice: voiceDialog, fx: effectsDialog }[b.dataset.step])());
+  $$('.tool', tb).forEach(b => b.onclick = () => ({ import: importDialog, cut: cutDialog, script: scriptDialog, voice: voiceDialog, fx: effectsDialog, yt: youtubeDialog }[b.dataset.step])());
   updateToolbarState();
 }
 function updateToolbarState() {
@@ -386,6 +389,7 @@ function updateToolbarState() {
   const next = order.find(k => !done[k]);
   $$('.tool', tb).forEach(b => {
     const k = b.dataset.step;
+    if (k === 'yt') { b.disabled = !!S.job || !P.scenes.length; return; }
     b.classList.toggle('done', !!done[k]); b.classList.toggle('next', k === next);
     $('.n', b).innerHTML = done[k] && k !== next ? icon('check', 'sm') : order.indexOf(k) + 1;
     b.disabled = !!S.job || (k !== 'import' && k !== 'cut' && !P.scenes.length) || (k === 'cut' && !P.pages.length);
@@ -995,6 +999,137 @@ async function openExport() {
     area.scrollIntoView({ block: 'end', behavior: 'smooth' });
     toast(`Projeto "${r.name}" enviado para o CapCut.`, 'ok');
   };
+}
+
+/* ============================================================ YouTube: thumbnail, títulos e descrição */
+const COLOR_HEX = { amarelo: '#ffd600', vermelho: '#ff2e2e', ciano: '#00dcff', roxo: '#be5aff', verde: '#3cff78', laranja: '#ff8c00' };
+async function youtubeDialog() {
+  const P = S.P;
+  const st = S.settings;
+  let data = await api(`/api/projects/${P.slug}/promo`);
+  let pr = data.promo;
+  let ti = pr ? (pr.thumb || 0) : 0;
+  let pickFor = 0;   // 0 = cena principal, 1 = segunda cena (estilo "Antes x depois")
+  const m = modal({ title: 'YouTube: thumbnail, título e descrição', sub: 'Tudo criado a partir do mesmo gancho do capítulo, pra combinar entre si', ic: 'image', cls: 'xwide', body: html('<div class="mbody" id="ytBody"></div>'), foot: '<div id="ytFoot" style="display:contents"></div>' });
+  m.el.style.height = 'min(860px, 100%)';
+  const body = $('#ytBody', m.el), foot = $('#ytFoot', m.el);
+  body.style.flex = '1'; body.style.padding = '0'; body.style.display = 'flex'; body.style.minHeight = '0';
+
+  const generate = async () => {
+    if (st.provider === 'gemini' && !st.has_key) { m.close(); openSettings(true); return; }
+    const extra = $('#ytExtra', m.el) ? $('#ytExtra', m.el).value : '';
+    body.innerHTML = `<div class="yt-empty"><div class="spin"></div><b id="ytMsg">Começando...</b><div class="bar" style="width:320px"><i id="ytBar" style="width:0%"></i></div></div>`;
+    foot.innerHTML = '';
+    const onJob = () => { if (!S.job) return; const a = $('#ytMsg', m.el), b = $('#ytBar', m.el); a && (a.textContent = S.job.message); b && (b.style.width = Math.round(S.job.progress * 100) + '%'); };
+    document.addEventListener('jobchange', onJob);
+    const r = await runJob(`/api/projects/${P.slug}/promo`, { extra }, { label: 'Criando o pacote do YouTube...' });
+    document.removeEventListener('jobchange', onJob);
+    data = await api(`/api/projects/${P.slug}/promo`); pr = data.promo; ti = pr ? (pr.thumb || 0) : 0;
+    if (!r && !pr) { renderEmpty(); return; }
+    render();
+    if (r) toast('Pacote do YouTube pronto. Edite o que quiser e salve.', 'ok');
+  };
+
+  const renderEmpty = () => {
+    body.innerHTML = `<div class="yt-empty">
+      <div class="yt-hero">${icon('sparkles', 'lg')}</div>
+      <h3>Thumbnail, títulos e descrição em um clique</h3>
+      <p class="hint" style="max-width:520px;text-align:center">A IA lê o capítulo, acha o momento mais chamativo e cria 3 thumbnails, 5 títulos, a descrição e as hashtags, tudo em volta da mesma ideia.</p>
+      <div class="field" style="width:min(560px,100%);margin-top:8px"><label>Instruções extras <span class="faint" style="font-weight:500">(opcional)</span></label>
+        <textarea class="textarea" id="ytExtra" rows="3" placeholder="Ex.: o nome do protagonista é Sung Jin-Woo; foque no momento em que ele derrota o chefe; nome do canal: Manhwa Brasil."></textarea></div>
+    </div>`;
+    foot.innerHTML = `<div class="grow"></div><button class="btn" data-close>Fechar</button><button class="btn primary" id="ytGo">${icon('sparkles')} Criar com IA</button>`;
+    $('[data-close]', foot).onclick = m.close;
+    $('#ytGo', m.el).onclick = generate;
+  };
+
+  const saveField = async (patch) => { try { pr = (await put(`/api/projects/${P.slug}/promo`, patch)).promo; } catch (e) { toast(e.message, 'bad'); } };
+  let tmr = null;
+  const saveSoon = (patch) => { clearTimeout(tmr); tmr = setTimeout(() => saveField(patch()), 500); };
+  const copy = async (txt, what) => { try { await navigator.clipboard.writeText(txt); toast(`${what} copiado.`, 'ok'); } catch { toast('Não consegui copiar.', 'bad'); } };
+  const fullDesc = () => `${$('#ytDesc', m.el).value.trim()}\n\n${$('#ytTags', m.el).value.trim()}`.trim();
+
+  const rerender = async (patch) => {
+    const big = $('#ytBig', m.el); big && big.classList.add('busy');
+    try { pr = (await post(`/api/projects/${P.slug}/promo/thumb`, { i: ti, ...patch })).promo; } catch (e) { toast(e.message, 'bad'); }
+    renderThumbSide();
+  };
+
+  const renderThumbSide = () => {
+    const t = pr.thumbs[ti];
+    const sceneUrl = id => `/files/${P.slug}/scenes/${id}_t.jpg`;
+    const pool = [...new Set([...(pr.ranked || []), ...P.scenes.filter(s => !s.skip).map(s => s.id)])].filter(id => P.scenes.some(s => s.id === id));
+    $('#ytLeft', m.el).innerHTML = `
+      <div class="yt-big" id="ytBig"><img src="${t.url}" alt=""></div>
+      <div class="yt-vars">${pr.thumbs.map((x, i) => `<button class="yt-var ${i === ti ? 'on' : ''}" data-i="${i}"><img src="${x.url}" alt=""><span>${i === pr.thumb ? icon('check', 'sm') + ' Escolhida' : 'Opção ' + (i + 1)}</span></button>`).join('')}</div>
+      <div class="row2" style="margin-top:14px">
+        <div class="field"><label>Texto da thumbnail</label><input class="input" id="ytText" value="${esc(t.text)}" maxlength="60"></div>
+        <div class="field"><label>Palavra colorida</label><input class="input" id="ytHl" value="${esc(t.hl)}" maxlength="20"></div></div>
+      <div class="row2">
+        <div class="field"><label>Estilo</label><div class="seg" id="ytStyle">${Object.entries(data.styles).map(([k, v]) => `<button data-v="${k}" class="${t.style === k ? 'on' : ''}">${esc(v)}</button>`).join('')}</div></div>
+        <div class="field"><label>Cor de destaque</label><div class="yt-colors">${data.colors.map(c => `<button class="yt-col ${t.color === c ? 'on' : ''}" data-v="${c}" title="${c}" style="background:${COLOR_HEX[c] || '#fff'}"></button>`).join('')}</div></div></div>
+      <div class="field"><label style="display:flex;gap:8px;align-items:center">Cena da thumbnail
+        ${t.style === 'dupla' ? `<span class="seg" id="ytPickFor" style="width:auto;margin-left:auto"><button data-v="0" class="${pickFor === 0 ? 'on' : ''}">Esquerda</button><button data-v="1" class="${pickFor === 1 ? 'on' : ''}">Direita</button></span>` : '<span class="faint" style="font-weight:500">as mais chamativas primeiro</span>'}</label>
+        <div class="yt-scenes">${pool.map(id => `<button class="yt-sc ${t.scenes[t.style === 'dupla' ? pickFor : 0] === id ? 'on' : ''} ${t.scenes.includes(id) ? 'used' : ''}" data-id="${id}"><img loading="lazy" src="${sceneUrl(id)}" alt=""></button>`).join('')}</div></div>`;
+    $$('.yt-var', m.el).forEach(b => b.onclick = () => { ti = +b.dataset.i; pr.thumb = ti; renderThumbSide(); saveField({ thumb: ti }).then(renderThumbSide); });
+    $('#ytText', m.el).onchange = e => rerender({ text: e.target.value.toUpperCase() });
+    $('#ytHl', m.el).onchange = e => rerender({ hl: e.target.value.toUpperCase() });
+    $$('#ytStyle button', m.el).forEach(b => b.onclick = () => rerender({ style: b.dataset.v }));
+    $$('.yt-col', m.el).forEach(b => b.onclick = () => rerender({ color: b.dataset.v }));
+    $$('#ytPickFor button', m.el).forEach(b => b.onclick = () => { pickFor = +b.dataset.v; renderThumbSide(); });
+    $$('.yt-sc', m.el).forEach(b => b.onclick = () => {
+      const sc = [...t.scenes]; const k = t.style === 'dupla' ? pickFor : 0;
+      while (sc.length < k) sc.push(b.dataset.id);
+      sc[k] = b.dataset.id;
+      rerender({ scenes: sc.slice(0, 2) });
+    });
+  };
+
+  const render = () => {
+    body.innerHTML = `<div class="yt-grid"><div class="mbody" id="ytLeft"></div>
+      <div class="mbody yt-right">
+        ${pr.hook ? `<div class="yt-hook">${icon('sparkles', 'sm')}<div><b>Gancho do vídeo</b><span>${esc(pr.hook)}</span></div></div>` : ''}
+        <div class="section-t" style="display:flex;align-items:center">Títulos<span class="grow"></span><span class="faint" style="font-weight:500;font-size:12px">clique pra escolher</span></div>
+        <div class="yt-titles">${pr.titles.map((t, i) => `<div class="yt-title ${i === pr.title ? 'on' : ''}" data-i="${i}"><span class="yt-radio"></span><textarea rows="2" maxlength="100">${esc(t)}</textarea><small>${t.length}/100</small><button class="btn ghost icon sm" title="Copiar">${icon('copy', 'sm')}</button></div>`).join('')}</div>
+        <div class="field" style="margin-top:14px"><label style="display:flex;align-items:center">Descrição<span class="grow"></span><button class="btn ghost sm" id="ytCopyDesc">${icon('copy', 'sm')} Copiar com hashtags</button></label>
+          <textarea class="textarea" id="ytDesc" rows="9">${esc(pr.description)}</textarea></div>
+        <div class="field"><label>Hashtags</label><textarea class="textarea" id="ytTags" rows="2">${esc((pr.hashtags || []).join(' '))}</textarea></div>
+        <div class="field"><label style="display:flex;align-items:center">Tags do YouTube<span class="grow"></span><button class="btn ghost sm" id="ytCopyTags">${icon('copy', 'sm')} Copiar</button></label>
+          <textarea class="textarea" id="ytKw" rows="2">${esc((pr.tags || []).join(', '))}</textarea></div>
+      </div></div>`;
+    foot.innerHTML = `<button class="btn" id="ytAgain">${icon('refresh')} Criar de novo</button><div class="grow"></div><button class="btn" data-close>Fechar</button><button class="btn primary" id="ytSave">${icon('folder')} Salvar thumbnail e textos</button>`;
+    renderThumbSide();
+    const titlesNow = () => $$('.yt-title textarea', m.el).map(x => x.value.trim());
+    $$('.yt-title', m.el).forEach(row => {
+      const i = +row.dataset.i, ta = $('textarea', row);
+      row.onclick = e => { if (e.target.closest('button') || e.target === ta) return; pr.title = i; $$('.yt-title', m.el).forEach(r => r.classList.toggle('on', r === row)); saveField({ title: i }); };
+      ta.onfocus = () => { if (pr.title !== i) { pr.title = i; $$('.yt-title', m.el).forEach(r => r.classList.toggle('on', r === row)); saveField({ title: i }); } };
+      ta.oninput = () => { $('small', row).textContent = `${ta.value.length}/100`; saveSoon(() => ({ titles: titlesNow() })); };
+      $('button', row).onclick = () => copy(ta.value.trim(), 'Título');
+    });
+    $('#ytDesc', m.el).oninput = () => saveSoon(() => ({ description: $('#ytDesc', m.el).value }));
+    $('#ytTags', m.el).oninput = () => saveSoon(() => ({ hashtags: $('#ytTags', m.el).value.split(/\s+/).filter(Boolean) }));
+    $('#ytKw', m.el).oninput = () => saveSoon(() => ({ tags: $('#ytKw', m.el).value.split(',').map(x => x.trim()).filter(Boolean) }));
+    $('#ytCopyDesc', m.el).onclick = () => copy(fullDesc(), 'Descrição');
+    $('#ytCopyTags', m.el).onclick = () => copy($('#ytKw', m.el).value.trim(), 'Tags');
+    $('[data-close]', foot).onclick = m.close;
+    $('#ytAgain', m.el).onclick = async () => {
+      if (!(await confirmBox('Criar de novo?', 'A IA vai criar novas thumbnails, títulos e descrição. O que você editou aqui será substituído.', 'Criar de novo'))) return;
+      renderEmpty();
+    };
+    $('#ytSave', m.el).onclick = async () => {
+      clearTimeout(tmr);
+      await saveField({ titles: titlesNow(), description: $('#ytDesc', m.el).value, hashtags: $('#ytTags', m.el).value.split(/\s+/).filter(Boolean), tags: $('#ytKw', m.el).value.split(',').map(x => x.trim()).filter(Boolean), thumb: ti, title: pr.title });
+      try {
+        const r = await post(`/api/projects/${P.slug}/promo/save`, {});
+        renderThumbSide();
+        toast('Salvo: thumbnail.jpg e "titulo e descricao.txt".', 'ok', D ? { label: 'Abrir pasta', fn: () => D.openPath(r.folder) } : null);
+        D && D.openPath(r.folder);
+      } catch (e) { toast(e.message, 'bad'); }
+    };
+  };
+
+  if (pr) render(); else renderEmpty();
 }
 
 /* ============================================================ atualizações */
