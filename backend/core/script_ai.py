@@ -90,6 +90,44 @@ def list_models(key: str) -> list[str]:
                   if "generateContent" in m.get("supportedGenerationMethods", []))
 
 
+_BAD = ("lite", "image", "tts", "live", "audio", "embed", "exp", "computer", "robotics", "native", "veo", "imagen")
+
+
+def _ver(name: str) -> tuple:
+    m = re.search(r"gemini-(\d+(?:\.\d+)?)", name)
+    return (float(m.group(1)) if m else 0.0,)
+
+
+def pick_model(names: list[str]) -> str | None:
+    """Escolhe o melhor modelo Flash disponível pra essa chave (o Google aposenta modelos antigos)."""
+    flash = [n for n in names if "gemini" in n and "flash" in n and not any(b in n for b in _BAD)]
+    stable = [n for n in flash if "preview" not in n and "latest" not in n and re.fullmatch(r"gemini-[\d.]+-flash", n)]
+    if stable:
+        return max(stable, key=_ver)
+    if "gemini-flash-latest" in flash:
+        return "gemini-flash-latest"
+    prev = [n for n in flash if "latest" not in n]
+    if prev:
+        return max(prev, key=lambda n: (_ver(n), n))
+    rest = [n for n in names if "gemini" in n and not any(b in n for b in _BAD)]
+    return max(rest, key=_ver) if rest else None
+
+
+model_fix: dict[str, str] = {}   # modelo que deu 404 -> modelo que funcionou (o app salva nas configurações)
+
+
+def resolve_model(key: str, model: str) -> str:
+    if model in model_fix:
+        return model_fix[model]
+    if model and model != "auto":
+        return model
+    got = pick_model(list_models(key))
+    if not got:
+        raise RuntimeError("Sua chave do Gemini não tem nenhum modelo disponível.")
+    model_fix[model] = got
+    return got
+
+
 def _img_part(img: Image.Image, max_side: int = 768) -> dict:
     im = img.convert("RGB")
     if max(im.size) > max_side:
@@ -326,9 +364,10 @@ def _thinking(model: str) -> dict | None:
 
 
 def _gemini(cfg: dict, parts: list[dict], stop=None, temperature: float = 0.8, images: bool = False) -> dict:
-    key, model = cfg.get("gemini_key", "").strip(), cfg.get("gemini_model") or "gemini-2.5-flash"
+    key, asked = cfg.get("gemini_key", "").strip(), (cfg.get("gemini_model") or "auto").strip()
     if not key:
         raise RuntimeError("Coloque sua chave do Gemini em Configurações.")
+    model = resolve_model(key, asked)
     gen = {"temperature": temperature, "responseMimeType": "application/json"}
     if model not in _no_extra:
         th = _thinking(model)
@@ -339,7 +378,17 @@ def _gemini(cfg: dict, parts: list[dict], stop=None, temperature: float = 0.8, i
     body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": gen}
     url = f"{API}/models/{model}:generateContent?key={key}"
     try:
-        data = _post(url, body, stop=stop)
+        try:
+            data = _post(url, body, stop=stop)
+        except RuntimeError as e:
+            if " 404" not in str(e) or asked in model_fix:
+                raise
+            # modelo aposentado pelo Google: troca sozinho pelo melhor Flash disponível
+            got = pick_model([m for m in list_models(key) if m != model])
+            if not got:
+                raise RuntimeError("O modelo do Gemini foi desativado pelo Google e não achei outro na sua chave.") from None
+            model_fix[asked] = got
+            return _gemini(cfg, parts, stop, temperature, images)
     except RuntimeError as e:
         if " 400" in str(e) and ("thinking" in str(e).lower() or "media" in str(e).lower()) and model not in _no_extra:
             _no_extra.add(model)       # modelo não aceita: tenta de novo sem as opções

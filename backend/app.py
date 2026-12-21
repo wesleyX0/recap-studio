@@ -25,7 +25,7 @@ from PIL import Image
 
 from core import capcut, panels, render, script_ai, tts
 
-VERSION = "2.5.0"
+VERSION = "2.5.1"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
@@ -44,7 +44,7 @@ _strip_cache: dict[str, Image.Image] = {}
 IMG_EXT = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".avif")
 
 DEFAULT_SETTINGS = {
-    "provider": "gemini", "gemini_key": "", "gemini_model": "gemini-2.5-flash",
+    "provider": "gemini", "gemini_key": "", "gemini_model": "auto",
     "ollama_url": "http://localhost:11434", "ollama_model": "gemma3:4b",
     "encoder": "amd", "batch": 12, "capcut_dir": "",
 }
@@ -68,6 +68,13 @@ def load_settings() -> dict:
         try:
             s.update(json.loads(SETTINGS.read_text(encoding="utf-8")))
         except json.JSONDecodeError:
+            pass
+    fixed = script_ai.model_fix.get(s.get("gemini_model") or "auto")
+    if fixed and s.get("gemini_model") not in ("", "auto"):
+        s["gemini_model"] = fixed   # o modelo antigo foi aposentado: guarda o que funcionou
+        try:
+            SETTINGS.write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
             pass
     return s
 

@@ -788,7 +788,7 @@ async function scriptDialog(ids) {
         <p class="hint" style="margin:0 0 10px">O que a IA já sabe: personagens, relações e história até aqui. Ela atualiza sozinha a cada capítulo, e você pode corrigir.</p>
         <textarea class="textarea" id="sMem" rows="14" placeholder="Vazia. Ela é preenchida depois do primeiro roteiro.">${esc(P.memory)}</textarea>
       </div></div>`,
-    foot: `<div class="note">${icon(st.provider === 'ollama' ? 'cpu' : 'sparkles', 'sm')}${st.provider === 'ollama' ? `Ollama no seu PC · ${esc(st.ollama_model)}` : st.has_key ? `Gemini grátis · ${esc(st.gemini_model)}` : '<span style="color:var(--bad)">Falta conectar a chave do Gemini</span>'}</div>
+    foot: `<div class="note">${icon(st.provider === 'ollama' ? 'cpu' : 'sparkles', 'sm')}${st.provider === 'ollama' ? `Ollama no seu PC · ${esc(st.ollama_model)}` : st.has_key ? `Gemini grátis · ${esc(st.gemini_model === 'auto' ? 'automático' : st.gemini_model)}` : '<span style="color:var(--bad)">Falta conectar a chave do Gemini</span>'}</div>
       <div class="grow"></div><button class="btn" data-close>Cancelar</button><button class="btn primary" id="sGo">${icon('sparkles')} Gerar roteiro</button>`,
   });
   m.el.style.height = 'min(640px, 100%)';
@@ -1058,7 +1058,7 @@ async function openSettings(focusKey) {
         <div class="field"><label>Chave da API do Gemini</label><div class="keybox"><input class="input" id="kKey" type="password" value="${esc(s.gemini_key)}" placeholder="Cole aqui a chave (começa com AIza...)"><button class="btn" id="kTest" style="flex:none">Testar</button></div>
           <div class="testmsg" id="kMsg"></div>
           <div class="hint">Não tem? <a href="#" id="kGet" class="link">Criar chave grátis no Google AI Studio</a> → entre com sua conta Google → "Create API key" → copie e cole aqui.</div></div>
-        <div class="field"><label>Modelo</label><input class="input" id="kModel" list="gm" value="${esc(s.gemini_model)}"><datalist id="gm"></datalist><div class="hint">O padrão funciona bem. Clique em Testar pra ver os modelos disponíveis.</div></div>
+        <div class="field"><label>Modelo</label><input class="input" id="kModel" list="gm" value="${esc(s.gemini_model)}"><datalist id="gm"></datalist><div class="hint">Deixe "auto" pro app escolher sozinho o melhor Flash disponível. Clique em Testar pra ver os modelos.</div></div>
       </div>
       <div id="pOll" class="hidden">
         <div class="row2"><div class="field"><label>Endereço</label><input class="input" id="oUrl" value="${esc(s.ollama_url)}"></div>
@@ -1108,7 +1108,7 @@ async function openSettings(focusKey) {
   $('#oTest', el).onclick = () => test('ollama');
   $('#oPull', el).onclick = async () => { m.close(); await setupOllama(); };
   $('#sSave', el).onclick = async () => {
-    S.settings = await post('/api/settings', { provider, gemini_key: $('#kKey', el).value.trim(), gemini_model: $('#kModel', el).value.trim() || 'gemini-2.5-flash',
+    S.settings = await post('/api/settings', { provider, gemini_key: $('#kKey', el).value.trim(), gemini_model: $('#kModel', el).value.trim() || 'auto',
       ollama_url: $('#oUrl', el).value.trim(), ollama_model: $('#oModel', el).value.trim(), capcut_dir: $('#sCap', el).value.trim() });
     m.close(); toast('Configurações salvas.', 'ok');
     if (S.view === 'home') showHome();

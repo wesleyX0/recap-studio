@@ -1,8 +1,7 @@
 {
-  "version": "2.5.0",
+  "version": "2.5.1",
   "notes": [
-    "Roteiro muito mais rápido com o Gemini: leitura das cenas em paralelo e sem o modo 'pensando'",
-    "Se o plano grátis bater o limite por minuto, o app espera sozinho e continua"
+    "Corrige o erro 404 do Gemini: o Google desativou o modelo antigo e agora o app escolhe sozinho o melhor modelo Flash da sua chave"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -12,7 +11,7 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "401c487b1ba276a02239a94b1dd7b682189070a5da8363e7b00f2b7b100cd55f"
+      "sha256": "d34327e1261c244299b5fb8b2a6ee1461334632ef690fee47cecf2cfbfb67f70"
     },
     {
       "path": "backend/core/__init__.py",
@@ -52,7 +51,7 @@
     {
       "path": "backend/core/script_ai.py",
       "url": "../backend/core/script_ai.py",
-      "sha256": "f5ac6971eaed6da7742cf446fc028cc895363833354efaca210825d5ed320a6f"
+      "sha256": "26624f744ee7c3fdfb6ae695fce0eca63b99c1c6c03129ad4ff587fe36cad727"
     },
     {
       "path": "backend/core/tts.py",
@@ -67,7 +66,7 @@
     {
       "path": "backend/static/app.js",
       "url": "../backend/static/app.js",
-      "sha256": "ed596880ebe32befb3687d6fcd3d1085f090908a1a07f59d026a475efa508d9a"
+      "sha256": "d9f5ec69a8c2e172828df866b1198100fd184210b7a7f5782542ba2367b09fc8"
     },
     {
       "path": "backend/static/icon.png",
@@ -97,7 +96,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "5c19d51f1f18711f2f119e7d1036dbd5418df05059f029586a6da1c01bc0a812"
+      "sha256": "7538c894b4a75a1643f3f5fc0616ab6aac01ffcdf7218c5dd29c672077d44b1a"
     },
     {
       "path": "app/preload.js",
