@@ -210,6 +210,45 @@ and "action" (ONE short English sentence of what happens). Do not invent anythin
 }
 
 
+def _items(out, key: str) -> list:
+    """A lista de itens da resposta, aceitando os formatos que cada modelo inventa:
+    {"scenes": [...]}, uma lista direto, {"result": {"scenes": [...]}}, {"1": {...}, "2": {...}}..."""
+    if isinstance(out, list):
+        return out
+    if not isinstance(out, dict):
+        return []
+    for k in (key, key.rstrip("s"), "cenas", "lines", "scenes", "items", "result", "data"):
+        v = out.get(k)
+        if isinstance(v, list):
+            return v
+        if isinstance(v, dict):
+            inner = _items(v, key)
+            if inner:
+                return inner
+    lists = [v for v in out.values() if isinstance(v, list) and v and isinstance(v[0], dict)]
+    if lists:
+        return max(lists, key=len)
+    numbered = [(k, v) for k, v in out.items() if re.search(r"\d", str(k)) and isinstance(v, (dict, str))]
+    if numbered:
+        return [dict(v, scene=k) if isinstance(v, dict) else {"scene": k, "text": v} for k, v in numbered]
+    return []
+
+
+def _num(v) -> int:
+    m = re.search(r"\d+", str(v))
+    if not m:
+        raise ValueError(v)
+    return int(m.group())
+
+
+def _field(it: dict, *names) -> str:
+    for n in names:
+        if it.get(n):
+            v = it[n]
+            return " ".join(map(str, v)) if isinstance(v, list) else str(v)
+    return ""
+
+
 def read_scenes(provider: str, cfg: dict, scenes: list[tuple[int, Image.Image]], lang: str, stop=None) -> dict[int, str]:
     """Lê os quadros uma vez (falas + o que acontece). O roteiro depois é escrito só com esse texto."""
     L = lang if lang in READ_PROMPT else "en"
@@ -224,9 +263,11 @@ def read_scenes(provider: str, cfg: dict, scenes: list[tuple[int, Image.Image]],
         out = _gemini(cfg, parts, stop, temperature=0.2, images=True)
     nums = [n for n, _ in scenes]
     got = []
-    for it in out.get("scenes", []) if isinstance(out, dict) else []:
+    for it in _items(out, "scenes"):
         try:
-            got.append((int(it.get("scene")), clean_line(it.get("dialogue", "")), clean_line(it.get("action", ""))))
+            got.append((_num(it.get("scene", it.get("cena", it.get("n")))),
+                        clean_line(_field(it, "dialogue", "falas", "dialogo", "diálogo", "text")),
+                        clean_line(_field(it, "action", "ação", "acao", "description", "descricao"))))
         except (TypeError, ValueError, AttributeError):
             continue
     if got and any(n not in nums for n, _, _ in got) and len(got) == len(nums):
@@ -235,6 +276,8 @@ def read_scenes(provider: str, cfg: dict, scenes: list[tuple[int, Image.Image]],
     for n, d, a in got:
         if n in nums:
             res[n] = (f"Falas: {d}\n" if d else "") + (f"Ação: {a}" if a else "")
+    if not any(res.values()):
+        raise RuntimeError("A IA não devolveu a leitura das cenas. Resposta: " + json.dumps(out, ensure_ascii=False)[:600])
     for n in nums:                      # cena sem resposta: marca como lida, mas vazia
         res.setdefault(n, "")
     return res
@@ -341,12 +384,12 @@ def write_script(provider: str, cfg: dict, scenes: list, lang: str,
     parts.append({"text": FINAL[L]})
     out = _ollama(cfg, parts, L, stop) if provider == "ollama" else _gemini(cfg, parts, stop, images=readings is None)
     lines: dict[int, str] = {}
-    raw = out.get("lines", [])
+    raw = _items(out, "lines")
     nums = [n for n, _ in scenes]
     got = []
     for l in raw:
         try:
-            got.append((int(l.get("scene")), clean_line(l.get("text", ""))))
+            got.append((_num(l.get("scene", l.get("cena", l.get("n")))), clean_line(_field(l, "text", "texto", "narration", "narração", "line"))))
         except (TypeError, ValueError, AttributeError):
             continue
     if got and any(n not in nums for n, _ in got) and len(got) == len(nums):
@@ -354,7 +397,9 @@ def write_script(provider: str, cfg: dict, scenes: list, lang: str,
     for n, t in got:
         if n in nums:
             lines[n] = t
-    new_memory = clean_line(out.get("memory", "")) or memory
+    new_memory = (clean_line(out.get("memory", "") or out.get("memoria", "")) if isinstance(out, dict) else "") or memory
+    if not any(lines.values()) and len(nums) > 2:
+        raise RuntimeError("A IA não devolveu o roteiro. Resposta: " + json.dumps(out, ensure_ascii=False)[:600])
     if L != "en":
         bad = [n for n, t in lines.items() if t and lang_score(t, L) < 0.5]
         if bad:

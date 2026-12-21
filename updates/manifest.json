@@ -1,8 +1,7 @@
 {
-  "version": "2.7.0",
+  "version": "2.7.1",
   "notes": [
-    "Thumbnails novas no estilo dos canais grandes: Versus (Rank F x Rank SSS), Trio com cortes inclinados e Herói com seta",
-    "Cor forte, brilho, texto inclinado amarelo e vermelho com contorno, e selo tipo PARTE 2"
+    "Corrige o roteiro em branco: o app agora entende os formatos de resposta do Gemini novo e lê de novo as cenas que ficaram vazias"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -12,7 +11,7 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "b101a32be8ed69b929591fe06f343aa18b42ebe78bf4aad9a21c19e6011e53f5"
+      "sha256": "8b2baed324129159e4b0707deaa4be475f9629c44b726285d485eeaa150fa2c8"
     },
     {
       "path": "backend/core/__init__.py",
@@ -67,7 +66,7 @@
     {
       "path": "backend/core/script_ai.py",
       "url": "../backend/core/script_ai.py",
-      "sha256": "0656ecc80185304d8af1fc050b81b1d959423f5c8f6495d4b71d162f5eedf497"
+      "sha256": "f224494b902a7202c8e44b69bf9f8873558950aab33e4085ed5324b6d65927ea"
     },
     {
       "path": "backend/core/tts.py",
@@ -112,7 +111,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "ed0a33d0e624cde19868772d6eea1094a7c1bef32e631bbc50cc46d4eaa43211"
+      "sha256": "ce8f89b934fbeac465e137f180c88f603e207114dac58fc77b7e150186151805"
     },
     {
       "path": "app/preload.js",

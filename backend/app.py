@@ -25,7 +25,7 @@ from PIL import Image
 
 from core import capcut, panels, promo, render, script_ai, tts
 
-VERSION = "2.7.0"
+VERSION = "2.7.1"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
@@ -607,7 +607,7 @@ def read_parallel(cfg: dict) -> int:
 def unread(p: dict, ids: set | None = None) -> list[tuple[int, dict]]:
     return [(n, s) for n, s in enumerate(p["scenes"], 1)
             if not s.get("skip") and (not ids or s["id"] in ids)
-            and (s.get("read") or {}).get("v") != s.get("img_v")]
+            and ((s.get("read") or {}).get("v") != s.get("img_v") or not (s.get("read") or {}).get("t"))]
 
 
 def read_missing(slug: str, ids: set | None, stop, progress=None) -> None:
@@ -647,7 +647,7 @@ def read_missing(slug: str, ids: set | None, stop, progress=None) -> None:
                     for n, s in chunk:
                         c = by_id.get(s["id"])
                         if c and c.get("img_v") == s.get("img_v"):
-                            c["read"] = {"v": s.get("img_v"), "t": res.get(n, "")}
+                            c["read"] = {"v": s.get("img_v"), "t": res.get(n, "") or "(quadro sem falas)"}
                     save(slug, cur)
                 done += len(chunk)
                 if progress:
