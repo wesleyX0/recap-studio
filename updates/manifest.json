@@ -1,0 +1,101 @@
+{
+  "version": "2.1.0",
+  "notes": [
+    "Visual escuro por padrão",
+    "Aba Aparência com 9 temas de cores",
+    "Opção de usar o Ollama sem chave do Gemini",
+    "Atualizações pelo próprio app"
+  ],
+  "min_shell": "2.0.0",
+  "installer": {
+    "url": "https://github.com/wesleyX0/recap-studio/releases/latest"
+  },
+  "files": [
+    {
+      "path": "backend/app.py",
+      "url": "../backend/app.py",
+      "sha256": "0989d5fd8c702a0e535a5e30a5cb13746c16ea197bf9ece515bab32f8182f10b"
+    },
+    {
+      "path": "backend/core/__init__.py",
+      "url": "../backend/core/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "backend/core/ff.py",
+      "url": "../backend/core/ff.py",
+      "sha256": "f2a799b2f57d5e5923dde313fbef66eed0fdea3eb47b996b060851957620cff9"
+    },
+    {
+      "path": "backend/core/panels.py",
+      "url": "../backend/core/panels.py",
+      "sha256": "646efc4242523ecce37247f22586b0f11dd0ce30363958787a68cbcd19d36c74"
+    },
+    {
+      "path": "backend/core/render.py",
+      "url": "../backend/core/render.py",
+      "sha256": "f2c38d0ce75b70e2b5dcf66e4b6f6d4abcaa64d659a3ce1a0b1d621927c09042"
+    },
+    {
+      "path": "backend/core/script_ai.py",
+      "url": "../backend/core/script_ai.py",
+      "sha256": "6b564e98e68e89b3783e4e1c1e8c190db58db4883f14b76d5cc8e3feb0a7a99b"
+    },
+    {
+      "path": "backend/core/tts.py",
+      "url": "../backend/core/tts.py",
+      "sha256": "8a7b7c4ee31d9f4764e991152dace35ffc00d2c0305a05a2124b140eed51d8ac"
+    },
+    {
+      "path": "backend/static/app.css",
+      "url": "../backend/static/app.css",
+      "sha256": "7c149ce5d63cc9f70dc95a990f91d0f5614cf4f177de2e7dec5475ee8a9a84a9"
+    },
+    {
+      "path": "backend/static/app.js",
+      "url": "../backend/static/app.js",
+      "sha256": "7a4b7f7f93cd5ba22968d7a145ca50b9b961588c875d686e978583c9bfa51f61"
+    },
+    {
+      "path": "backend/static/icon.png",
+      "url": "../backend/static/icon.png",
+      "sha256": "d93b87f3f5af33a9bde8e6172d99a55494005d77d718b1625a23b2f05f8336ea"
+    },
+    {
+      "path": "backend/static/index.html",
+      "url": "../backend/static/index.html",
+      "sha256": "742ec6afc98ebe1691ab4997bd8755e84539cd4089ffc53ed4fad3101c31a2ce"
+    },
+    {
+      "path": "backend/static/preview.js",
+      "url": "../backend/static/preview.js",
+      "sha256": "289735080a8041add7a9dc25c2eadda9e9273abad3e937d2797ea54960b6117d"
+    },
+    {
+      "path": "app/icon.png",
+      "url": "../app/icon.png",
+      "sha256": "d907846268edf6303cfedc9acfef8b9215d1641bc2fde70f0f51d0c203a2a4d6"
+    },
+    {
+      "path": "app/main.js",
+      "url": "../app/main.js",
+      "sha256": "e5c20a1b627c03d9e1c91e00ffe811fd3472e710f3fc17c72de1f5023535ceaa"
+    },
+    {
+      "path": "app/package.json",
+      "url": "../app/package.json",
+      "sha256": "1fd45583d2ffece9578f632c774a003f73c2547d1adda08f1e18f62028e899b8"
+    },
+    {
+      "path": "app/preload.js",
+      "url": "../app/preload.js",
+      "sha256": "4f6d15ca466f96c2e0c06d0426a13fd2487e8ae0dd0eb537b6867564a2c941ad"
+    },
+    {
+      "path": "app/splash.html",
+      "url": "../app/splash.html",
+      "sha256": "7b653f80ca3270e95ce48356ef078b4f7cadb7d66a565208f7ad09ac9e5d343b"
+    }
+  ],
+  "remove": []
+}

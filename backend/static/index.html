@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Recap Studio</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="app.css">
+<script>document.documentElement.dataset.theme = localStorage.getItem("theme") || "dark-orange";</script>
+</head>
+<body>
+<header id="titlebar">
+  <div class="brand" id="brand" title="Seus capítulos">
+    <svg viewBox="0 0 64 64"><rect width="64" height="64" rx="16" style="fill:var(--accent)"/><rect x="14" y="16" width="20" height="32" rx="4" fill="#fff"/><rect x="38" y="16" width="12" height="14" rx="3" fill="#fff" opacity=".75"/><path d="M40 36.5v9l8-4.5z" fill="#fff"/></svg>
+    Recap Studio
+  </div>
+  <div class="crumb" id="crumb"></div>
+  <div class="grow"></div>
+  <div id="jobpill" class="hidden"></div>
+  <div class="grow"></div>
+  <button class="btn ghost icon" id="btnSettings" title="Configurações"></button>
+  <button class="btn primary hidden" id="btnExport"></button>
+</header>
+<div id="app"></div>
+<div id="toasts"></div>
+<script src="preview.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

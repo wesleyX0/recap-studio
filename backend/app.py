@@ -1,0 +1,821 @@
+"""Recap Studio: motor local (API) do app de vídeos de recap de manhwa.
+
+O app desktop (Electron) inicia este servidor sozinho. Pra rodar à mão:
+    python app.py --port 8765
+"""
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import sys
+import threading
+import time
+import traceback
+import uuid
+from pathlib import Path
+
+import uvicorn
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+from PIL import Image
+
+from core import panels, render, script_ai, tts
+
+VERSION = "2.1.0"
+ROOT = Path(__file__).resolve().parent
+DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
+SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
+SERIES = DATA / "_series"
+TILE_H = 3000
+
+DATA.mkdir(parents=True, exist_ok=True)
+SERIES.mkdir(exist_ok=True)
+SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+
+app = FastAPI(title="Recap Studio")
+lock = threading.RLock()
+jobs: dict[str, dict] = {}
+_strip_cache: dict[str, Image.Image] = {}
+
+IMG_EXT = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".avif")
+
+DEFAULT_SETTINGS = {
+    "provider": "gemini", "gemini_key": "", "gemini_model": "gemini-2.5-flash",
+    "ollama_url": "http://localhost:11434", "ollama_model": "gemma3:4b",
+    "encoder": "amd", "batch": 12,
+}
+
+DEFAULT_PROJECT = {
+    "series": "", "lang": "pt", "style": "natural", "guidance": "", "restructure": False,
+    "voice": "pt-BR-AntonioNeural", "rate": 0, "pitch": 0, "comic": "manhwa",
+    "effects_allowed": ["push_in", "pull_back", "pan_down", "pan_lr", "reveal_tb"],
+    "export": {"aspect": "16:9", "height": 1080, "fps": 30, "captions": False,
+               "caption_pos": "bottom", "background": "blur", "blur": 40,
+               "watermark": "", "gap": 0.25, "silent_dur": 2.5, "music": "", "music_vol": 0.12},
+    "scenes": [],
+}
+
+
+# ---------------------------------------------------------------- utilidades
+
+def load_settings() -> dict:
+    s = dict(DEFAULT_SETTINGS)
+    if SETTINGS.exists():
+        try:
+            s.update(json.loads(SETTINGS.read_text(encoding="utf-8")))
+        except json.JSONDecodeError:
+            pass
+    return s
+
+
+def slugify(name: str) -> str:
+    import unicodedata
+    name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    s = re.sub(r"[^A-Za-z0-9\- ]+", "", name).strip().replace(" ", "_")
+    s = re.sub(r"_+", "_", s)
+    return s[:60] or "capitulo"
+
+
+def pdir(slug: str) -> Path:
+    if not slug or slug.startswith(("_", ".")) or any(c in slug for c in "/\\") or ".." in slug:
+        raise HTTPException(404, "Capítulo não encontrado")
+    d = DATA / slug
+    if not (d / "project.json").exists():
+        raise HTTPException(404, "Capítulo não encontrado")
+    return d
+
+
+def load(slug: str) -> dict:
+    p = json.loads((pdir(slug) / "project.json").read_text(encoding="utf-8"))
+    for k, v in DEFAULT_PROJECT.items():
+        p.setdefault(k, json.loads(json.dumps(v)))
+    for k, v in DEFAULT_PROJECT["export"].items():
+        p["export"].setdefault(k, v)
+    return p
+
+
+def save(slug: str, p: dict) -> None:
+    f = pdir(slug) / "project.json"
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(p, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, f)
+
+
+def natural_key(s: str):
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+
+
+def strip_of(slug: str) -> Image.Image:
+    f = pdir(slug) / "strip.png"
+    key = f"{slug}:{f.stat().st_mtime}"
+    if key not in _strip_cache:
+        _strip_cache.clear()
+        _strip_cache[key] = Image.open(f).convert("RGB")
+    return _strip_cache[key]
+
+
+def scene_img(slug: str, sc: dict) -> Image.Image:
+    return panels.crop(strip_of(slug), sc["box"])
+
+
+def write_crop(slug: str, sc: dict) -> None:
+    d = pdir(slug) / "scenes"
+    d.mkdir(exist_ok=True)
+    im = scene_img(slug, sc)
+    im.save(d / f"{sc['id']}.jpg", quality=90)
+    th = im.copy()
+    th.thumbnail((240, 480))
+    th.save(d / f"{sc['id']}_t.jpg", quality=82)
+    sc["img_v"] = uuid.uuid4().hex[:6]
+
+
+def series_file(series: str) -> Path:
+    return SERIES / f"{slugify(series or 'sem_serie')}.txt"
+
+
+def new_scene(box: dict, **kw) -> dict:
+    return {"id": uuid.uuid4().hex[:8], "box": box, "text": "", "audio": None, "dur": None,
+            "effect": "none", "skip": False, **kw}
+
+
+class JobCancelled(Exception):
+    pass
+
+
+def check_cancel(job: dict) -> None:
+    if job.get("cancel"):
+        raise JobCancelled()
+
+
+def start_job(fn, *args) -> str:
+    jid = uuid.uuid4().hex[:10]
+    jobs[jid] = {"id": jid, "status": "running", "progress": 0.0, "message": "Começando...",
+                 "error": None, "result": None, "cancel": False}
+
+    def run():
+        try:
+            jobs[jid]["result"] = fn(jobs[jid], *args)
+            jobs[jid]["status"] = "done"
+            jobs[jid]["progress"] = 1.0
+        except JobCancelled:
+            jobs[jid]["status"] = "cancelled"
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            jobs[jid]["status"] = "error"
+            jobs[jid]["error"] = str(e)
+    threading.Thread(target=run, daemon=True).start()
+    return jid
+
+
+# ---------------------------------------------------------------- app / config
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "version": VERSION, "data": str(DATA)}
+
+
+@app.get("/api/settings")
+def get_settings():
+    s = load_settings()
+    s["has_key"] = bool(s.get("gemini_key"))
+    s["data_dir"] = str(DATA)
+    return s
+
+
+@app.post("/api/settings")
+def set_settings(body: dict):
+    s = load_settings()
+    s.update({k: v for k, v in body.items() if k in DEFAULT_SETTINGS})
+    SETTINGS.write_text(json.dumps(s, indent=1), encoding="utf-8")
+    return get_settings()
+
+
+@app.post("/api/settings/test")
+def test_ai(body: dict):
+    s = load_settings()
+    s.update({k: v for k, v in body.items() if k in DEFAULT_SETTINGS})
+    try:
+        if s["provider"] == "ollama":
+            ms = script_ai.ollama_models(s["ollama_url"])
+            return {"ok": True, "models": ms, "message": f"Ollama conectado ({len(ms)} modelos)"}
+        if not s.get("gemini_key"):
+            return {"ok": False, "message": "Cole a chave do Gemini primeiro."}
+        ms = [m for m in script_ai.list_models(s["gemini_key"]) if "gemini" in m]
+        return {"ok": True, "models": ms, "message": "Chave funcionando"}
+    except Exception as e:  # noqa: BLE001
+        msg = str(e)
+        if any(x in msg for x in ("400", "403", "API key", "API_KEY")):
+            msg = "Chave inválida. Confira se copiou ela inteira."
+        return {"ok": False, "message": msg[:300]}
+
+
+VISION_HINTS = ("gemma3", "qwen2.5vl", "qwen3-vl", "llava", "llama3.2-vision", "minicpm-v", "moondream", "granite3.2-vision", "llama4", "mistral-small3")
+
+
+@app.get("/api/ollama/status")
+def ollama_status():
+    s = load_settings()
+    try:
+        ms = script_ai.ollama_models(s["ollama_url"])
+    except Exception:  # noqa: BLE001
+        return {"running": False, "models": [], "vision": []}
+    vision = [m for m in ms if any(h in m for h in VISION_HINTS)]
+    return {"running": True, "models": ms, "vision": vision}
+
+
+@app.post("/api/ollama/pull")
+def ollama_pull(body: dict):
+    model = (body.get("model") or "gemma3:4b").strip()
+
+    def work(job):
+        import urllib.request
+        s = load_settings()
+        url = s["ollama_url"].rstrip("/") + "/api/pull"
+        req = urllib.request.Request(url, data=json.dumps({"model": model, "stream": True}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        job["message"] = f"Baixando {model}..."
+        with urllib.request.urlopen(req, timeout=60) as r:
+            for line in r:
+                check_cancel(job)
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if ev.get("error"):
+                    raise RuntimeError(ev["error"])
+                if ev.get("total"):
+                    job["progress"] = ev.get("completed", 0) / ev["total"]
+                    gb = ev["total"] / 1e9
+                    job["message"] = f"Baixando {model} ({job['progress'] * gb:.1f} de {gb:.1f} GB)..."
+                elif ev.get("status"):
+                    job["message"] = f"{model}: {ev['status']}"
+        cur = load_settings()
+        cur.update(provider="ollama", ollama_model=model)
+        SETTINGS.write_text(json.dumps(cur, indent=1), encoding="utf-8")
+        return {"model": model}
+    return {"job": start_job(work)}
+
+
+@app.get("/api/voices")
+def voices(lang: str = "pt"):
+    try:
+        return tts.list_voices(lang)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, f"Não consegui carregar as vozes (sem internet?): {e}") from None
+
+
+@app.get("/api/meta")
+def meta():
+    return {"version": VERSION, "effects": render.EFFECTS, "aspects": list(render.ASPECTS),
+            "styles": list(script_ai.STYLES), "langs": script_ai.LANGS, "encoders": list(render.ENCODERS)}
+
+
+@app.get("/api/series")
+def series_list():
+    names = set()
+    for d in DATA.iterdir():
+        if (d / "project.json").exists():
+            s = json.loads((d / "project.json").read_text(encoding="utf-8")).get("series", "")
+            if s:
+                names.add(s)
+    return sorted(names, key=str.lower)
+
+
+# ---------------------------------------------------------------- projetos
+
+def summary(d: Path) -> dict:
+    p = json.loads((d / "project.json").read_text(encoding="utf-8"))
+    sc = [s for s in p.get("scenes", []) if not s.get("skip")]
+    thumb = f"/files/{d.name}/scenes/{sc[0]['id']}_t.jpg" if sc else None
+    return {"slug": d.name, "name": p.get("name", d.name), "series": p.get("series", ""),
+            "lang": p.get("lang", "pt"), "scenes": len(sc), "pages": p.get("page_count", 0),
+            "scripted": sum(1 for s in sc if s.get("text")), "voiced": sum(1 for s in sc if s.get("audio")),
+            "thumb": thumb, "updated": (d / "project.json").stat().st_mtime,
+            "exported": p.get("last_export")}
+
+
+@app.get("/api/projects")
+def projects():
+    out = [summary(d) for d in DATA.iterdir() if d.is_dir() and (d / "project.json").exists()]
+    return sorted(out, key=lambda x: x["updated"], reverse=True)
+
+
+@app.post("/api/projects")
+def create_project(body: dict):
+    name = (body.get("name") or "").strip() or "Capítulo"
+    series = (body.get("series") or "").strip()
+    slug = slugify(name)
+    base, i = slug, 2
+    while (DATA / slug).exists():
+        slug, i = f"{base}_{i}", i + 1
+    p = json.loads(json.dumps(DEFAULT_PROJECT))
+    # herda as preferências do último capítulo da mesma série (ou do último usado)
+    allp = projects()
+    prev = [x for x in allp if series and x["series"] == series] or allp
+    if prev:
+        try:
+            src = load(prev[0]["slug"])
+            for k in ("lang", "style", "guidance", "voice", "rate", "pitch", "effects_allowed", "export", "comic"):
+                p[k] = src[k]
+        except HTTPException:
+            pass
+    p.update(name=name, series=series)
+    if body.get("lang"):
+        p["lang"] = body["lang"]
+    (DATA / slug / "pages").mkdir(parents=True)
+    (DATA / slug / "project.json").write_text(json.dumps(p, ensure_ascii=False, indent=1), encoding="utf-8")
+    return {"slug": slug}
+
+
+@app.delete("/api/projects/{slug}")
+def delete_project(slug: str):
+    shutil.rmtree(pdir(slug))
+    return {"ok": True}
+
+
+@app.get("/api/projects/{slug}")
+def get_project(slug: str):
+    d = pdir(slug)
+    p = load(slug)
+    p["slug"] = slug
+    p["pages"] = sorted((f.name for f in (d / "pages").iterdir() if f.is_file()), key=natural_key)
+    mf = series_file(p["series"])
+    p["memory"] = mf.read_text(encoding="utf-8") if mf.exists() else ""
+    p["folder"] = str(d)
+    return p
+
+
+@app.put("/api/projects/{slug}")
+def update_project(slug: str, body: dict):
+    """Salva configurações e as cenas (texto, efeito, ignorar, recorte)."""
+    with lock:
+        p = load(slug)
+        for k in ("name", "series", "lang", "style", "guidance", "restructure", "voice", "rate", "pitch",
+                  "effects_allowed", "comic"):
+            if k in body:
+                p[k] = body[k]
+        if "export" in body:
+            p["export"].update(body["export"])
+        if "memory" in body:
+            series_file(p["series"]).write_text(body["memory"], encoding="utf-8")
+        if "scenes" in body:
+            by_id = {s["id"]: s for s in p["scenes"]}
+            for s in body["scenes"]:
+                o = by_id.get(s.get("id"))
+                if not o:
+                    continue
+                if "text" in s and s["text"] != o.get("text", ""):
+                    o["text"], o["audio"], o["dur"] = s["text"], None, None
+                if "effect" in s:
+                    o["effect"] = s["effect"]
+                if "skip" in s:
+                    o["skip"] = bool(s["skip"])
+                if "box" in s and s["box"] != o["box"]:
+                    b = {k: int(v) for k, v in s["box"].items()}
+                    W, H = p.get("strip_size", [b["x1"], b["y1"]])
+                    b = {"x0": max(0, min(b["x0"], W - 10)), "x1": max(10, min(b["x1"], W)),
+                         "y0": max(0, min(b["y0"], H - 10)), "y1": max(10, min(b["y1"], H))}
+                    if b["y1"] - b["y0"] >= 10 and b["x1"] - b["x0"] >= 10:
+                        o["box"] = b
+                        write_crop(slug, o)
+        save(slug, p)
+    return get_project(slug)
+
+
+def _add_pages(slug: str, files: list) -> int:
+    d = pdir(slug) / "pages"
+    n = 0
+    for name, data in files:
+        name = Path(name).name
+        if not name.lower().endswith(IMG_EXT):
+            continue
+        dst = d / name
+        k = 2
+        while dst.exists():
+            dst = d / f"{Path(name).stem}_{k}{Path(name).suffix}"
+            k += 1
+        if isinstance(data, Path):
+            shutil.copy2(data, dst)
+        else:
+            dst.write_bytes(data)
+        n += 1
+    with lock:
+        p = load(slug)
+        p["page_count"] = len(list(d.iterdir()))
+        save(slug, p)
+    return n
+
+
+@app.post("/api/projects/{slug}/pages")
+async def upload_pages(slug: str, files: list[UploadFile] = File(...)):
+    return {"added": _add_pages(slug, [(f.filename or "img.png", await f.read()) for f in files])}
+
+
+@app.post("/api/projects/{slug}/import_paths")
+def import_paths(slug: str, body: dict):
+    """Importa arquivos ou pastas inteiras do PC (o app manda os caminhos escolhidos)."""
+    items: list = []
+    for raw in body.get("paths", []):
+        p = Path(raw)
+        if p.is_dir():
+            for f in sorted(p.rglob("*"), key=lambda x: natural_key(str(x.relative_to(p)))):
+                if f.is_file() and f.suffix.lower() in IMG_EXT:
+                    items.append(("_".join(f.relative_to(p).parts), f))
+        elif p.is_file():
+            items.append((p.name, p))
+    return {"added": _add_pages(slug, items)}
+
+
+@app.delete("/api/projects/{slug}/pages")
+def clear_pages(slug: str):
+    d = pdir(slug) / "pages"
+    shutil.rmtree(d)
+    d.mkdir()
+    with lock:
+        p = load(slug)
+        p["page_count"] = 0
+        save(slug, p)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- cenas
+
+def _write_tiles(slug: str, strip: Image.Image) -> list[int]:
+    td = pdir(slug) / "tiles"
+    shutil.rmtree(td, ignore_errors=True)
+    td.mkdir()
+    hs = []
+    for i, y in enumerate(range(0, strip.height, TILE_H)):
+        t = strip.crop((0, y, strip.width, min(strip.height, y + TILE_H)))
+        t.save(td / f"{i:03d}.jpg", quality=85)
+        hs.append(t.height)
+    return hs
+
+
+@app.post("/api/projects/{slug}/detect")
+def detect(slug: str, body: dict):
+    if "comic" in body:
+        update_project(slug, {"comic": body["comic"]})
+
+    def work(job):
+        d = pdir(slug)
+        pages = sorted((f for f in (d / "pages").iterdir() if f.is_file()), key=lambda f: natural_key(f.name))
+        if not pages:
+            raise RuntimeError("Importe as páginas do capítulo primeiro.")
+        job["message"] = f"Juntando {len(pages)} páginas..."
+        strip = panels.build_strip(pages)
+        strip.save(d / "strip.png", compress_level=1)
+        _strip_cache.clear()
+        job["progress"] = 0.2
+        job["message"] = "Procurando os quadros..."
+        gap = {"alta": 6, "normal": 10, "baixa": 18}.get(body.get("sensitivity", "normal"), 10)
+        boxes = panels.detect_panels(strip, min_gap=int(body.get("min_gap", gap)),
+                                     min_panel=int(body.get("min_panel", 150)), tol=float(body.get("tol", 6)))
+        tiles = _write_tiles(slug, strip)
+        for sub in ("scenes", "audio", "segs"):
+            shutil.rmtree(d / sub, ignore_errors=True)
+        with lock:
+            p = load(slug)
+            p["scenes"] = []
+            p["strip_size"] = list(strip.size)
+            p["tiles"] = tiles
+            p["tiles_v"] = uuid.uuid4().hex[:6]
+            save(slug, p)
+            for i, b in enumerate(boxes):
+                sc = new_scene(b)
+                write_crop(slug, sc)
+                p["scenes"].append(sc)
+                job["progress"] = 0.3 + 0.7 * (i + 1) / max(1, len(boxes))
+            save(slug, p)
+        return {"scenes": len(boxes)}
+    return {"job": start_job(work)}
+
+
+@app.post("/api/projects/{slug}/scenes")
+def add_scene(slug: str, body: dict):
+    """Cria uma cena nova a partir de um retângulo desenhado na tira."""
+    with lock:
+        p = load(slug)
+        b = {k: int(body["box"][k]) for k in ("x0", "y0", "x1", "y1")}
+        if b["y1"] - b["y0"] < 20 or b["x1"] - b["x0"] < 20:
+            raise HTTPException(400, "Área pequena demais")
+        sc = new_scene(b)
+        write_crop(slug, sc)
+        pos = sum(1 for s in p["scenes"] if s["box"]["y0"] < b["y0"])
+        p["scenes"].insert(pos, sc)
+        save(slug, p)
+    return get_project(slug)
+
+
+@app.post("/api/projects/{slug}/scenes/{sid}/split")
+def split_scene(slug: str, sid: str, body: dict):
+    with lock:
+        p = load(slug)
+        i = next((i for i, s in enumerate(p["scenes"]) if s["id"] == sid), None)
+        if i is None:
+            raise HTTPException(404, "Cena não encontrada")
+        sc = p["scenes"][i]
+        b = sc["box"]
+        y = int(body["y"]) if "y" in body else int(b["y0"] + (b["y1"] - b["y0"]) * float(body.get("at", 0.5)))
+        if y - b["y0"] < 20 or b["y1"] - y < 20:
+            raise HTTPException(400, "Corte muito perto da borda")
+        new = new_scene({**b, "y0": y}, effect=sc.get("effect", "none"))
+        sc["box"] = {**b, "y1": y}
+        write_crop(slug, sc)
+        write_crop(slug, new)
+        p["scenes"].insert(i + 1, new)
+        save(slug, p)
+    return get_project(slug)
+
+
+@app.post("/api/projects/{slug}/scenes/{sid}/merge")
+def merge_scene(slug: str, sid: str):
+    with lock:
+        p = load(slug)
+        i = next((i for i, s in enumerate(p["scenes"]) if s["id"] == sid), None)
+        if i is None or i + 1 >= len(p["scenes"]):
+            raise HTTPException(400, "Não há próxima cena pra juntar")
+        a, b = p["scenes"][i], p["scenes"][i + 1]
+        a["box"] = {"x0": min(a["box"]["x0"], b["box"]["x0"]), "y0": min(a["box"]["y0"], b["box"]["y0"]),
+                    "x1": max(a["box"]["x1"], b["box"]["x1"]), "y1": max(a["box"]["y1"], b["box"]["y1"])}
+        a["text"] = " ".join(t for t in (a.get("text", ""), b.get("text", "")) if t)
+        a["audio"], a["dur"] = None, None
+        write_crop(slug, a)
+        del p["scenes"][i + 1]
+        save(slug, p)
+    return get_project(slug)
+
+
+@app.post("/api/projects/{slug}/scenes/delete")
+def delete_scenes(slug: str, body: dict):
+    ids = set(body.get("ids", []))
+    with lock:
+        p = load(slug)
+        p["scenes"] = [s for s in p["scenes"] if s["id"] not in ids]
+        save(slug, p)
+    return get_project(slug)
+
+
+# ---------------------------------------------------------------- roteiro
+
+@app.post("/api/projects/{slug}/script")
+def make_script(slug: str, body: dict):
+    ids = set(body.get("ids") or [])
+    fields = {k: body[k] for k in ("lang", "style", "guidance", "restructure", "memory") if k in body}
+    if fields:
+        update_project(slug, fields)
+
+    def work(job):
+        cfg = load_settings()
+        p = load(slug)
+        mem_f = series_file(p["series"])
+        memory = mem_f.read_text(encoding="utf-8") if mem_f.exists() else ""
+        todo = [(n, s) for n, s in enumerate(p["scenes"], 1) if not s.get("skip") and (not ids or s["id"] in ids)]
+        if not todo:
+            raise RuntimeError("Nenhuma cena pra escrever.")
+        batch = max(4, int(cfg.get("batch", 12))) if cfg.get("provider") != "ollama" else 4
+        previous = ""
+        for b in range(0, len(todo), batch):
+            check_cancel(job)
+            chunk = todo[b:b + batch]
+            job["message"] = f"Escrevendo as cenas {chunk[0][0]} a {chunk[-1][0]}..."
+            res = None
+            for attempt in range(3):
+                try:
+                    res = script_ai.write_script(cfg.get("provider", "gemini"), cfg,
+                                                 [(n, scene_img(slug, s)) for n, s in chunk],
+                                                 p["lang"], p["style"], p["guidance"], memory, previous,
+                                                 p.get("restructure", False))
+                    break
+                except RuntimeError as e:
+                    if "429" in str(e) and attempt < 2:  # limite por minuto do plano grátis
+                        job["message"] = "Limite da IA por minuto, esperando 30s..."
+                        time.sleep(30)
+                        continue
+                    raise
+            memory = res["memory"]
+            with lock:
+                cur = load(slug)
+                by_id = {s["id"]: s for s in cur["scenes"]}
+                for n, s in chunk:
+                    if n in res["lines"] and s["id"] in by_id:
+                        tgt = by_id[s["id"]]
+                        if tgt.get("text") != res["lines"][n]:
+                            tgt["text"], tgt["audio"], tgt["dur"] = res["lines"][n], None, None
+                save(slug, cur)
+            previous = "\n".join(res["lines"].get(n, "") for n, _ in chunk[-4:])
+            job["progress"] = min(1.0, (b + len(chunk)) / len(todo))
+            mem_f.write_text(memory, encoding="utf-8")
+        return {"scenes": len(todo)}
+    return {"job": start_job(work)}
+
+
+# ---------------------------------------------------------------- narração
+
+@app.post("/api/projects/{slug}/tts")
+def make_tts(slug: str, body: dict):
+    ids = set(body.get("ids") or [])
+    redo = bool(body.get("redo"))
+    fields = {k: body[k] for k in ("voice", "rate", "pitch") if k in body}
+    if fields:
+        update_project(slug, fields)
+
+    def work(job):
+        p = load(slug)
+        ad = pdir(slug) / "audio"
+        ad.mkdir(exist_ok=True)
+        todo = [s for s in p["scenes"] if s.get("text", "").strip() and not s.get("skip")
+                and (not ids or s["id"] in ids) and (redo or not s.get("audio"))]
+        if not todo:
+            raise RuntimeError("Todas as cenas com texto já têm narração.")
+        for i, s in enumerate(todo):
+            check_cancel(job)
+            job["message"] = f"Narrando a cena {i + 1} de {len(todo)}..."
+            f = ad / f"{s['id']}_{uuid.uuid4().hex[:4]}.mp3"
+            dur = tts.synth(s["text"], p["voice"], f, int(p.get("rate", 0)), int(p.get("pitch", 0)))
+            with lock:
+                cur = load(slug)
+                for c in cur["scenes"]:
+                    if c["id"] == s["id"] and c.get("text") == s["text"]:
+                        if c.get("audio"):
+                            (ad / c["audio"]).unlink(missing_ok=True)
+                        c["audio"], c["dur"], c["voice"] = f.name, round(dur, 2), p["voice"]
+                save(slug, cur)
+            job["progress"] = (i + 1) / len(todo)
+        return {"done": len(todo)}
+    return {"job": start_job(work)}
+
+
+@app.post("/api/tts/test")
+def tts_test(body: dict):
+    for old in SERIES.glob("_teste_*.mp3"):
+        old.unlink(missing_ok=True)
+    out = SERIES / f"_teste_{uuid.uuid4().hex[:6]}.mp3"
+    try:
+        tts.synth(body.get("text") or "Olá! Essa é a voz do seu recap.", body["voice"], out,
+                  int(body.get("rate", 0)), int(body.get("pitch", 0)))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, f"Não consegui gerar a voz (sem internet?): {e}") from None
+    return FileResponse(out, media_type="audio/mpeg")
+
+
+# ---------------------------------------------------------------- efeitos
+
+@app.post("/api/projects/{slug}/effects")
+def apply_effects(slug: str, body: dict):
+    with lock:
+        p = load(slug)
+        allowed = [e for e in body.get("allowed", []) if e in render.EFFECTS] or ["none"]
+        p["effects_allowed"] = allowed
+        ids = set(body.get("ids") or [])
+        targets = [s for s in p["scenes"] if not ids or s["id"] in ids]
+        for s, e in zip(targets, render.pick_effects(len(targets), allowed)):
+            s["effect"] = e
+        save(slug, p)
+    return get_project(slug)
+
+
+# ---------------------------------------------------------------- exportar
+
+def _timeline(p: dict):
+    t, rows = 0.0, []
+    ex = p["export"]
+    fps = int(ex["fps"])
+    for s in p["scenes"]:
+        if s.get("skip"):
+            continue
+        dur = (s.get("dur") or ex["silent_dur"]) + ex["gap"]
+        dur = math.ceil(dur * fps) / fps
+        rows.append((s, t, dur))
+        t += dur
+    return rows
+
+
+@app.post("/api/projects/{slug}/render")
+def do_render(slug: str, body: dict):
+    capcut = bool(body.get("capcut"))
+    if body.get("export"):
+        update_project(slug, {"export": body["export"]})
+
+    def work(job):
+        cfg = load_settings()
+        p = load(slug)
+        ex = p["export"]
+        W, H = render.out_size(ex["aspect"], int(ex["height"]))
+        fps = int(ex["fps"])
+        d = pdir(slug)
+        segd = d / "segs"
+        segd.mkdir(exist_ok=True)
+        rows = _timeline(p)
+        if not rows:
+            raise RuntimeError("Nenhuma cena pra exportar.")
+        segs, keep = [], set()
+        enc = cfg.get("encoder", "cpu")
+        for i, (s, t0, dur) in enumerate(rows):
+            check_cancel(job)
+            opts = dict(ex, text=s.get("text", ""))
+            sig = json.dumps([s["box"], s.get("img_v"), s.get("effect"), s.get("audio"), round(dur, 3), W, H, fps,
+                              {k: v for k, v in opts.items() if k not in ("music", "music_vol")}],
+                             sort_keys=True)
+            f = segd / f"{i + 1:04d}_{hashlib.md5(sig.encode()).hexdigest()[:10]}.mp4"
+            keep.add(f.name)
+            if not f.exists():
+                job["message"] = f"Renderizando a cena {i + 1} de {len(rows)}..."
+                audio = d / "audio" / s["audio"] if s.get("audio") else None
+                tmp = f.with_name("tmp_" + f.name)
+
+                def prog(x, i=i):
+                    job["progress"] = (i + x) / len(rows) * 0.95
+                try:
+                    render.render_segment(scene_img(slug, s), audio, dur, tmp, W, H, fps,
+                                          s.get("effect", "none"), opts, enc, prog)
+                except RuntimeError:
+                    if enc == "cpu":
+                        raise
+                    job["message"] = "A placa de vídeo recusou, usando o processador..."
+                    enc = "cpu"
+                    render.render_segment(scene_img(slug, s), audio, dur, tmp, W, H, fps,
+                                          s.get("effect", "none"), opts, enc, prog)
+                os.replace(tmp, f)
+            segs.append(f)
+            job["progress"] = (i + 1) / len(rows) * 0.95
+        for old in segd.glob("*.mp4"):
+            if old.name not in keep:
+                old.unlink(missing_ok=True)
+        outd = d / "saida"
+        outd.mkdir(exist_ok=True)
+        base = slugify(p["name"]) + "_" + ex["aspect"].replace(":", "x")
+        srt_text = render.srt([(t0, t0 + dur - ex["gap"] / 2, s.get("text", "")) for s, t0, dur in rows])
+        (outd / f"{base}.srt").write_text(srt_text, encoding="utf-8")
+        if capcut:
+            job["message"] = "Montando o pacote pro CapCut..."
+            cd = outd / f"{base}_capcut"
+            shutil.rmtree(cd, ignore_errors=True)
+            cd.mkdir()
+            for i, f in enumerate(segs):
+                shutil.copy2(f, cd / f"{i + 1:03d}.mp4")
+            (cd / "legendas.srt").write_text(srt_text, encoding="utf-8")
+            (cd / "COMO USAR NO CAPCUT.txt").write_text(
+                f"1. No CapCut, crie um projeto novo na proporção {ex['aspect']}.\n"
+                "2. Importe todos os arquivos .mp4 desta pasta, selecione todos (Ctrl+A) e arraste pra timeline.\n"
+                "   Eles já estão numerados na ordem certa, com movimento e narração.\n"
+                "3. Legendas: Texto > Legendas locais > importar 'legendas.srt'.\n", encoding="utf-8")
+            res = {"folder": str(cd), "file": None, "kind": "capcut"}
+        else:
+            job["message"] = "Juntando tudo no vídeo final..."
+            out = outd / f"{base}.mp4"
+            music = Path(ex["music"]) if ex.get("music") and Path(ex["music"]).is_file() else None
+            render.concat(segs, out, music, float(ex.get("music_vol", 0.12)))
+            res = {"file": str(out), "folder": str(outd), "kind": "mp4",
+                   "url": f"/files/{slug}/saida/{out.name}?v={int(time.time())}"}
+        with lock:
+            cur = load(slug)
+            cur["last_export"] = {"at": time.time(), **res}
+            save(slug, cur)
+        return res
+    return {"job": start_job(work)}
+
+
+@app.get("/api/projects/{slug}/srt", response_class=PlainTextResponse)
+def get_srt(slug: str):
+    p = load(slug)
+    gap = p["export"]["gap"]
+    return render.srt([(t0, t0 + dur - gap / 2, s.get("text", "")) for s, t0, dur in _timeline(p)])
+
+
+# ---------------------------------------------------------------- tarefas
+
+@app.get("/api/jobs/{jid}")
+def job_status(jid: str):
+    if jid not in jobs:
+        raise HTTPException(404)
+    return jobs[jid]
+
+
+@app.post("/api/jobs/{jid}/cancel")
+def job_cancel(jid: str):
+    if jid in jobs:
+        jobs[jid]["cancel"] = True
+    return {"ok": True}
+
+
+app.mount("/files", StaticFiles(directory=DATA), name="files")
+app.mount("/", StaticFiles(directory=ROOT / "static", html=True), name="static")
+
+
+def main():
+    port = 8765
+    if "--port" in sys.argv:
+        port = int(sys.argv[sys.argv.index("--port") + 1])
+    if sys.stdout is None:  # sem console
+        log = open(DATA / "recap-studio.log", "w", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stderr = log
+    print(f"Recap Studio {VERSION} em http://127.0.0.1:{port}  (dados: {DATA})", flush=True)
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()
