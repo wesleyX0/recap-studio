@@ -25,7 +25,7 @@ from PIL import Image
 
 from core import capcut, panels, render, script_ai, tts
 
-VERSION = "2.4.0"
+VERSION = "2.5.0"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
@@ -575,7 +575,12 @@ def ai_ready(cfg: dict) -> bool:
 
 
 def read_batch_size(cfg: dict) -> int:
-    return 2 if cfg.get("provider") == "ollama" else 8
+    return 2 if cfg.get("provider") == "ollama" else 12
+
+
+def read_parallel(cfg: dict) -> int:
+    """O Gemini aguenta vários pedidos ao mesmo tempo; o Ollama no PC é um de cada vez."""
+    return 1 if cfg.get("provider") == "ollama" else 4
 
 
 def unread(p: dict, ids: set | None = None) -> list[tuple[int, dict]]:
@@ -591,31 +596,45 @@ def read_missing(slug: str, ids: set | None, stop, progress=None) -> None:
     todo = unread(p, ids)
     total = len(todo)
     bs = read_batch_size(cfg)
-    for b in range(0, total, bs):
-        if stop():
-            raise script_ai.Cancelled()
-        chunk = todo[b:b + bs]
-        res = None
-        for attempt in range(3):
+    chunks = [todo[b:b + bs] for b in range(0, total, bs)]
+    done = 0
+
+    def one(chunk):
+        for attempt in range(4):
+            if stop():
+                raise script_ai.Cancelled()
             try:
-                res = script_ai.read_scenes(cfg.get("provider", "gemini"), cfg,
-                                            [(n, scene_img(slug, s)) for n, s in chunk], p["lang"], stop)
-                break
+                return chunk, script_ai.read_scenes(cfg.get("provider", "gemini"), cfg,
+                                                    [(n, scene_img(slug, s)) for n, s in chunk], p["lang"], stop)
             except RuntimeError as e:
-                if "429" in str(e) and attempt < 2:
-                    time.sleep(30)
+                if "429" in str(e) and attempt < 3:   # limite por minuto do plano grátis
+                    for _ in range(40 * (attempt + 1)):
+                        if stop():
+                            raise script_ai.Cancelled()
+                        time.sleep(0.5)
                     continue
                 raise
-        with lock:
-            cur = load(slug)
-            by_id = {s["id"]: s for s in cur["scenes"]}
-            for n, s in chunk:
-                c = by_id.get(s["id"])
-                if c and c.get("img_v") == s.get("img_v"):
-                    c["read"] = {"v": s.get("img_v"), "t": res.get(n, "")}
-            save(slug, cur)
-        if progress:
-            progress(min(total, b + len(chunk)), total)
+
+    with ThreadPoolExecutor(max_workers=read_parallel(cfg)) as pool:
+        futs = [pool.submit(one, c) for c in chunks]
+        try:
+            for fut in as_completed(futs):
+                chunk, res = fut.result()
+                with lock:
+                    cur = load(slug)
+                    by_id = {s["id"]: s for s in cur["scenes"]}
+                    for n, s in chunk:
+                        c = by_id.get(s["id"])
+                        if c and c.get("img_v") == s.get("img_v"):
+                            c["read"] = {"v": s.get("img_v"), "t": res.get(n, "")}
+                    save(slug, cur)
+                done += len(chunk)
+                if progress:
+                    progress(done, total)
+        except BaseException:
+            for f in futs:
+                f.cancel()
+            raise
 
 
 def start_reader(slug: str) -> None:
@@ -708,7 +727,7 @@ def make_script(slug: str, body: dict):
             mem_f = series_file(p["series"])
             memory = mem_f.read_text(encoding="utf-8") if mem_f.exists() else ""
             todo = [(n, s) for n, s in enumerate(p["scenes"], 1) if s["id"] in todo_ids]
-            batch = 60 if provider != "ollama" else 24
+            batch = 80 if provider != "ollama" else 24
             previous = ""
             for b in range(0, len(todo), batch):
                 check_cancel(job)

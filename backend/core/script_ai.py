@@ -147,7 +147,7 @@ def read_scenes(provider: str, cfg: dict, scenes: list[tuple[int, Image.Image]],
     if provider == "ollama":
         out = _ollama(cfg, parts, L, stop, schema=READ_SCHEMA, temperature=0.2)
     else:
-        out = _gemini(cfg, parts, stop, temperature=0.2)
+        out = _gemini(cfg, parts, stop, temperature=0.2, images=True)
     nums = [n for n, _ in scenes]
     got = []
     for it in out.get("scenes", []) if isinstance(out, dict) else []:
@@ -265,7 +265,7 @@ def write_script(provider: str, cfg: dict, scenes: list, lang: str,
             parts.append({"text": f"CENA {num}"})
             parts.append(_img_part(img, 640 if provider == "ollama" else 768))
     parts.append({"text": FINAL[L]})
-    out = _ollama(cfg, parts, L, stop) if provider == "ollama" else _gemini(cfg, parts, stop)
+    out = _ollama(cfg, parts, L, stop) if provider == "ollama" else _gemini(cfg, parts, stop, images=readings is None)
     lines: dict[int, str] = {}
     raw = out.get("lines", [])
     nums = [n for n, _ in scenes]
@@ -312,17 +312,44 @@ def translate(provider: str, cfg: dict, items: dict[int, str], lang: str, stop=N
         return {}
 
 
-def _gemini(cfg: dict, parts: list[dict], stop=None, temperature: float = 0.8) -> dict:
+_no_extra: set[str] = set()   # modelos que recusaram as opções de velocidade
+
+
+def _thinking(model: str) -> dict | None:
+    """Desliga (ou reduz ao mínimo) o "pensamento" do modelo: pra narração ele só deixa tudo lento."""
+    m = model.lower()
+    if "2.5" in m or "2.0" in m:
+        return None if "pro" in m else {"thinkingBudget": 0}
+    if "pro" in m:
+        return {"thinkingLevel": "low"}
+    return {"thinkingLevel": "minimal"}
+
+
+def _gemini(cfg: dict, parts: list[dict], stop=None, temperature: float = 0.8, images: bool = False) -> dict:
     key, model = cfg.get("gemini_key", "").strip(), cfg.get("gemini_model") or "gemini-2.5-flash"
     if not key:
         raise RuntimeError("Coloque sua chave do Gemini em Configurações.")
-    body = {
-        "contents": [{"role": "user", "parts": parts}],
-        "generationConfig": {"temperature": temperature, "responseMimeType": "application/json"},
-    }
-    data = _post(f"{API}/models/{model}:generateContent?key={key}", body, stop=stop)
+    gen = {"temperature": temperature, "responseMimeType": "application/json"}
+    if model not in _no_extra:
+        th = _thinking(model)
+        if th:
+            gen["thinkingConfig"] = th
+        if images:
+            gen["mediaResolution"] = "MEDIA_RESOLUTION_MEDIUM"
+    body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": gen}
+    url = f"{API}/models/{model}:generateContent?key={key}"
     try:
-        txt = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
+        data = _post(url, body, stop=stop)
+    except RuntimeError as e:
+        if " 400" in str(e) and ("thinking" in str(e).lower() or "media" in str(e).lower()) and model not in _no_extra:
+            _no_extra.add(model)       # modelo não aceita: tenta de novo sem as opções
+            gen.pop("thinkingConfig", None)
+            gen.pop("mediaResolution", None)
+            data = _post(url, body, stop=stop)
+        else:
+            raise
+    try:
+        txt = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"] if not p.get("thought"))
         return json.loads(txt)
     except (KeyError, IndexError, json.JSONDecodeError):
         raise RuntimeError(f"Resposta inesperada do Gemini: {str(data)[:500]}") from None

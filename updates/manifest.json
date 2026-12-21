@@ -1,10 +1,8 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.0",
   "notes": [
-    "O app lê o capítulo sozinho logo depois dos cortes (e ao abrir um capítulo), em segundo plano",
-    "Roteiro muito mais rápido: escreve a partir dessa leitura, com o capítulo inteiro de contexto",
-    "Cancelar agora para na hora",
-    "Aviso quando o Ollama está usando só o processador"
+    "Roteiro muito mais rápido com o Gemini: leitura das cenas em paralelo e sem o modo 'pensando'",
+    "Se o plano grátis bater o limite por minuto, o app espera sozinho e continua"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -14,7 +12,7 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "c1d61c4d3d06b21929ceeaf3ed6a98613c49ac47a784802968f24502f0838327"
+      "sha256": "401c487b1ba276a02239a94b1dd7b682189070a5da8363e7b00f2b7b100cd55f"
     },
     {
       "path": "backend/core/__init__.py",
@@ -54,7 +52,7 @@
     {
       "path": "backend/core/script_ai.py",
       "url": "../backend/core/script_ai.py",
-      "sha256": "19e2a8d1565ae1e652fb53d02470dfcb8f2a363721feda066905ff2f281d05d4"
+      "sha256": "f5ac6971eaed6da7742cf446fc028cc895363833354efaca210825d5ed320a6f"
     },
     {
       "path": "backend/core/tts.py",
@@ -99,7 +97,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "d4b6513a6abce78e036328216dd18fe11e3a874c0f53f3b65a8cb9e770835c0d"
+      "sha256": "5c19d51f1f18711f2f119e7d1036dbd5418df05059f029586a6da1c01bc0a812"
     },
     {
       "path": "app/preload.js",
