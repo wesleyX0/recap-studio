@@ -3,6 +3,7 @@ import base64
 import io
 import json
 import re
+import threading
 import urllib.error
 import urllib.request
 
@@ -22,15 +23,63 @@ STYLES = {
 }
 
 
-def _post(url: str, body: dict, timeout: int = 180) -> dict:
+class Cancelled(Exception):
+    """O usuário pediu pra parar."""
+
+
+def _post(url: str, body: dict, timeout: int = 180, stop=None, ollama_stream: bool = False) -> dict:
+    """POST em JSON numa thread separada, pra dar pra cancelar no meio.
+    Com ollama_stream, lê a resposta aos pedaços e fecha a conexão ao cancelar (o Ollama para de gerar)."""
     req = urllib.request.Request(url, data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read())
-    except urllib.error.HTTPError as e:
-        msg = e.read().decode(errors="replace")
-        raise RuntimeError(f"Gemini respondeu {e.code}: {msg[:500]}") from None
+    box: dict = {}
+
+    def run():
+        try:
+            r = urllib.request.urlopen(req, timeout=timeout)
+            box["resp"] = r
+            with r:
+                if not ollama_stream:
+                    box["data"] = json.loads(r.read())
+                    return
+                content, last = [], {}
+                for line in r:
+                    if box.get("stop"):
+                        return
+                    line = line.strip()
+                    if not line:
+                        continue
+                    last = json.loads(line)
+                    if last.get("error"):
+                        raise RuntimeError(last["error"])
+                    content.append((last.get("message") or {}).get("content", ""))
+                last["message"] = {"content": "".join(content)}
+                box["data"] = last
+        except urllib.error.HTTPError as e:
+            msg = e.read().decode(errors="replace")
+            who = "Ollama" if ollama_stream else "Gemini"
+            box["err"] = RuntimeError(f"{who} respondeu {e.code}: {msg[:500]}")
+        except Exception as e:  # noqa: BLE001
+            box["err"] = e
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    while t.is_alive():
+        t.join(0.25)
+        if stop and stop():
+            box["stop"] = True
+            try:
+                if box.get("resp"):
+                    box["resp"].close()
+            except Exception:  # noqa: BLE001
+                pass
+            raise Cancelled()
+    if "err" in box:
+        e = box["err"]
+        if isinstance(e, urllib.error.URLError) and ollama_stream:
+            raise RuntimeError("Não consegui falar com o Ollama. Ele está aberto?") from None
+        raise e if isinstance(e, RuntimeError) else RuntimeError(str(e))
+    return box.get("data", {})
 
 
 def list_models(key: str) -> list[str]:
@@ -61,6 +110,60 @@ SCHEMA = {
     },
     "required": ["lines", "memory"],
 }
+
+
+READ_SCHEMA = {
+    "type": "object",
+    "properties": {"scenes": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"scene": {"type": "integer"}, "dialogue": {"type": "string"}, "action": {"type": "string"}},
+        "required": ["scene", "dialogue", "action"]}}},
+    "required": ["scenes"],
+}
+
+READ_PROMPT = {
+    "pt": """Você vai LER quadros de um manhwa/mangá, em ordem, cada um marcado como "CENA n".
+Para cada cena devolva:
+- "dialogue": o texto dos balões e caixas, exatamente como está (se estiver em outra língua, traduza para o português do Brasil). Vazio se não tiver texto.
+- "action": UMA frase curta em português do Brasil dizendo o que acontece (quem aparece, o que faz, a emoção).
+Não invente nada que não está na imagem.""",
+    "es": """Vas a LEER viñetas de un manhwa/manga, en orden, marcadas como "CENA n".
+Para cada escena devuelve "dialogue" (el texto de los globos, traducido al español si hace falta; vacío si no hay)
+y "action" (UNA frase corta en español sobre lo que pasa). No inventes.""",
+    "en": """You will READ manhwa/manga panels in order, each labeled "CENA n" (scene n).
+For each scene return "dialogue" (the text in balloons and boxes, translated to English if needed; empty if none)
+and "action" (ONE short English sentence of what happens). Do not invent anything.""",
+}
+
+
+def read_scenes(provider: str, cfg: dict, scenes: list[tuple[int, Image.Image]], lang: str, stop=None) -> dict[int, str]:
+    """Lê os quadros uma vez (falas + o que acontece). O roteiro depois é escrito só com esse texto."""
+    L = lang if lang in READ_PROMPT else "en"
+    parts: list[dict] = [{"text": READ_PROMPT[L]}]
+    for num, img in scenes:
+        parts.append({"text": f"CENA {num}"})
+        parts.append(_img_part(img, 640 if provider == "ollama" else 768))
+    parts.append({"text": 'JSON: {"scenes": [{"scene": N, "dialogue": "...", "action": "..."}]}'})
+    if provider == "ollama":
+        out = _ollama(cfg, parts, L, stop, schema=READ_SCHEMA, temperature=0.2)
+    else:
+        out = _gemini(cfg, parts, stop, temperature=0.2)
+    nums = [n for n, _ in scenes]
+    got = []
+    for it in out.get("scenes", []) if isinstance(out, dict) else []:
+        try:
+            got.append((int(it.get("scene")), clean_line(it.get("dialogue", "")), clean_line(it.get("action", ""))))
+        except (TypeError, ValueError, AttributeError):
+            continue
+    if got and any(n not in nums for n, _, _ in got) and len(got) == len(nums):
+        got = [(nums[i], d, a) for i, (_, d, a) in enumerate(got)]
+    res = {}
+    for n, d, a in got:
+        if n in nums:
+            res[n] = (f"Falas: {d}\n" if d else "") + (f"Ação: {a}" if a else "")
+    for n in nums:                      # cena sem resposta: marca como lida, mas vazia
+        res.setdefault(n, "")
+    return res
 
 
 PROMPTS = {
@@ -129,10 +232,11 @@ def clean_line(text: str) -> str:
     return re.sub(r"\s+", " ", t)
 
 
-def write_script(provider: str, cfg: dict, scenes: list[tuple[int, Image.Image]], lang: str,
+def write_script(provider: str, cfg: dict, scenes: list, lang: str,
                  style: str, guidance: str, memory: str, previous: str = "",
-                 restructure: bool = False) -> dict:
-    """Recebe [(numero_da_cena, imagem)] e devolve {"lines": {num: texto}, "memory": str}."""
+                 restructure: bool = False, readings: dict | None = None, stop=None) -> dict:
+    """Recebe [(numero_da_cena, imagem)] e devolve {"lines": {num: texto}, "memory": str}.
+    Com readings ({num: texto lido}), escreve só a partir do texto: bem mais rápido."""
     L = lang if lang in PROMPTS else "en"
     tone = TONES.get(L, {}).get(style) or STYLES.get(style, style)
     rules = PROMPTS[L].format(tone=tone)
@@ -151,11 +255,17 @@ def write_script(provider: str, cfg: dict, scenes: list[tuple[int, Image.Image]]
     if previous.strip():
         parts.append({"text": {"pt": "Narração escrita logo antes destas cenas:\n", "es": "Narración anterior:\n",
                                "en": "Narration written just before:\n"}[L] + previous.strip()})
-    for num, img in scenes:
-        parts.append({"text": f"CENA {num}"})
-        parts.append(_img_part(img, 640 if provider == "ollama" else 768))
+    if readings is not None:
+        intro = {"pt": "O que tem em cada cena (lido dos quadros):", "es": "Lo que hay en cada escena:",
+                 "en": "What is in each scene (read from the panels):"}[L]
+        parts.append({"text": intro + "\n\n" + "\n\n".join(
+            f"CENA {num}\n{readings.get(num) or '(sem texto)'}" for num, _ in scenes)})
+    else:
+        for num, img in scenes:
+            parts.append({"text": f"CENA {num}"})
+            parts.append(_img_part(img, 640 if provider == "ollama" else 768))
     parts.append({"text": FINAL[L]})
-    out = _ollama(cfg, parts, L) if provider == "ollama" else _gemini(cfg, parts)
+    out = _ollama(cfg, parts, L, stop) if provider == "ollama" else _gemini(cfg, parts, stop)
     lines: dict[int, str] = {}
     raw = out.get("lines", [])
     nums = [n for n, _ in scenes]
@@ -174,21 +284,21 @@ def write_script(provider: str, cfg: dict, scenes: list[tuple[int, Image.Image]]
     if L != "en":
         bad = [n for n, t in lines.items() if t and lang_score(t, L) < 0.5]
         if bad:
-            fixed = translate(provider, cfg, {n: lines[n] for n in bad}, L)
+            fixed = translate(provider, cfg, {n: lines[n] for n in bad}, L, stop)
             lines.update({n: t for n, t in fixed.items() if t})
         if new_memory and lang_score(new_memory, L) < 0.5:
-            new_memory = translate(provider, cfg, {0: new_memory}, L).get(0) or new_memory
+            new_memory = translate(provider, cfg, {0: new_memory}, L, stop).get(0) or new_memory
     return {"lines": lines, "memory": new_memory}
 
 
-def translate(provider: str, cfg: dict, items: dict[int, str], lang: str) -> dict[int, str]:
+def translate(provider: str, cfg: dict, items: dict[int, str], lang: str, stop=None) -> dict[int, str]:
     """Traduz as frases que a IA escreveu na língua errada."""
     target = LANGS.get(lang, lang)
     prompt = (f"Translate each text to {target}. Keep names. Natural, fluent narration. "
               'Return JSON only: {"lines": [{"scene": n, "text": "..."}]}\n'
               + json.dumps([{"scene": n, "text": t} for n, t in items.items()], ensure_ascii=False))
     try:
-        out = _ollama(cfg, [{"text": prompt}], lang) if provider == "ollama" else _gemini(cfg, [{"text": prompt}])
+        out = _ollama(cfg, [{"text": prompt}], lang, stop) if provider == "ollama" else _gemini(cfg, [{"text": prompt}], stop)
         res = {}
         for l in out.get("lines", []):
             try:
@@ -196,19 +306,21 @@ def translate(provider: str, cfg: dict, items: dict[int, str], lang: str) -> dic
             except (KeyError, TypeError, ValueError):
                 pass
         return res
+    except Cancelled:
+        raise
     except Exception:  # noqa: BLE001
         return {}
 
 
-def _gemini(cfg: dict, parts: list[dict]) -> dict:
+def _gemini(cfg: dict, parts: list[dict], stop=None, temperature: float = 0.8) -> dict:
     key, model = cfg.get("gemini_key", "").strip(), cfg.get("gemini_model") or "gemini-2.5-flash"
     if not key:
         raise RuntimeError("Coloque sua chave do Gemini em Configurações.")
     body = {
         "contents": [{"role": "user", "parts": parts}],
-        "generationConfig": {"temperature": 0.8, "responseMimeType": "application/json"},
+        "generationConfig": {"temperature": temperature, "responseMimeType": "application/json"},
     }
-    data = _post(f"{API}/models/{model}:generateContent?key={key}", body)
+    data = _post(f"{API}/models/{model}:generateContent?key={key}", body, stop=stop)
     try:
         txt = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
         return json.loads(txt)
@@ -216,7 +328,8 @@ def _gemini(cfg: dict, parts: list[dict]) -> dict:
         raise RuntimeError(f"Resposta inesperada do Gemini: {str(data)[:500]}") from None
 
 
-def _ollama(cfg: dict, parts: list[dict], lang: str = "pt") -> dict:
+def _ollama(cfg: dict, parts: list[dict], lang: str = "pt", stop=None, schema: dict | None = None,
+            temperature: float = 0.7) -> dict:
     """Ollama local (modelo com visão, ex.: gemma3:4b ou qwen2.5vl:3b)."""
     url = (cfg.get("ollama_url") or "http://localhost:11434").rstrip("/")
     model = cfg.get("ollama_model") or "gemma3:4b"
@@ -233,10 +346,10 @@ def _ollama(cfg: dict, parts: list[dict], lang: str = "pt") -> dict:
     msg = {"role": "user", "content": "\n".join(text)}
     if images:
         msg["images"] = images
-    body = {"model": model, "stream": False, "format": SCHEMA, "keep_alive": "30m",
-            "options": {"temperature": 0.7, "num_ctx": 8192},
+    body = {"model": model, "stream": True, "format": schema or SCHEMA, "keep_alive": "30m",
+            "options": {"temperature": temperature, "num_ctx": 8192},
             "messages": [{"role": "system", "content": system}, msg]}
-    data = _post(f"{url}/api/chat", body, timeout=1800)
+    data = _post(f"{url}/api/chat", body, timeout=1800, stop=stop, ollama_stream=True)
     try:
         return json.loads(data["message"]["content"])
     except (KeyError, json.JSONDecodeError):
@@ -246,3 +359,15 @@ def _ollama(cfg: dict, parts: list[dict], lang: str = "pt") -> dict:
 def ollama_models(url: str) -> list[str]:
     with urllib.request.urlopen(url.rstrip("/") + "/api/tags", timeout=10) as r:
         return sorted(m["name"] for m in json.loads(r.read()).get("models", []))
+
+
+def ollama_on_gpu(url: str) -> bool | None:
+    """True se o modelo carregado está na placa de vídeo, False se só no processador, None se não sabe."""
+    try:
+        with urllib.request.urlopen(url.rstrip("/") + "/api/ps", timeout=5) as r:
+            models = json.loads(r.read()).get("models", [])
+        if not models:
+            return None
+        return any(int(m.get("size_vram") or 0) > 0 for m in models)
+    except Exception:  # noqa: BLE001
+        return None

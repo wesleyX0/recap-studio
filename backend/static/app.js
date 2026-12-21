@@ -185,8 +185,8 @@ function renderJob() {
   if (!S.job) { el.classList.add('hidden'); document.dispatchEvent(new Event('jobchange')); updateToolbarState(); return; }
   el.classList.remove('hidden');
   const pct = Math.round((S.job.progress || 0) * 100);
-  el.innerHTML = `<div class="spin"></div><div class="msg">${esc(S.job.message || S.job.label)}</div><div class="minibar"><i style="width:${pct}%"></i></div><div class="pct">${pct}%</div><button class="btn ghost icon sm" title="Cancelar">${icon('x', 'sm')}</button>`;
-  $('button', el).onclick = () => post(`/api/jobs/${S.job.id}/cancel`);
+  el.innerHTML = `<div class="spin"></div><div class="msg">${esc(S.job.cancelling ? 'Cancelando...' : (S.job.message || S.job.label))}</div><div class="minibar"><i style="width:${pct}%"></i></div><div class="pct">${pct}%</div><button class="btn ghost icon sm" title="Cancelar" ${S.job.cancelling ? 'disabled' : ''}>${icon('x', 'sm')}</button>`;
+  $('button', el).onclick = () => { S.job.cancelling = true; renderJob(); post(`/api/jobs/${S.job.id}/cancel`); };
   document.dispatchEvent(new Event('jobchange'));
   updateToolbarState();
 }
@@ -306,6 +306,7 @@ async function openProject(slug) {
   try { S.P = await api('/api/projects/' + slug); } catch (e) { toast(e.message, 'bad'); return showHome(); }
   S.view = 'project'; S.sel.clear(); S.active = null; S.filter = 'all'; S.q = ''; S.zoom = 1; S.drawMode = false;
   renderTitle(); renderProject();
+  setTimeout(() => pollReading(true), 400);
 }
 async function reloadProject(soft) {
   if (!S.P) return;
@@ -371,7 +372,9 @@ function renderToolbar() {
     <button class="tool" data-step="voice"><span class="n">4</span>Narração</button><span class="tsep"></span>
     <button class="tool" data-step="fx"><span class="n">5</span>Efeitos</button>
     <div class="grow"></div>
+    <span class="readpill hidden" id="readPill"></span>
     <span class="muted" id="totalDur" style="font-size:12px;display:flex;gap:6px;align-items:center"></span>`;
+  pollReading();
   $$('.tool', tb).forEach(b => b.onclick = () => ({ import: importDialog, cut: cutDialog, script: scriptDialog, voice: voiceDialog, fx: effectsDialog }[b.dataset.step])());
   updateToolbarState();
 }
@@ -390,6 +393,34 @@ function updateToolbarState() {
   const tot = act.reduce((a, s) => a + (s.dur || P.export.silent_dur) + P.export.gap, 0);
   if ($('#totalDur')) $('#totalDur').innerHTML = P.scenes.length ? `${icon('clock', 'sm')} Vídeo de ~${fmtClock(tot)} · ${act.length} cenas` : '';
   const ex = $('#btnExport'); if (ex) ex.disabled = !P.scenes.length || !!S.job;
+}
+
+/* ---------- leitura do capítulo em segundo plano ---------- */
+let readTimer = null;
+async function pollReading(start) {
+  clearTimeout(readTimer);
+  if (S.view !== 'project' || !S.P || !S.P.scenes.length) return;
+  const slug = S.P.slug;
+  let r;
+  try { r = await (start ? post : api)(`/api/projects/${slug}/reading`, start ? {} : undefined); } catch (e) { return; }
+  if (!S.P || S.P.slug !== slug) return;
+  const el = $('#readPill'); if (!el) return;
+  if (r.running) {
+    el.className = 'readpill';
+    if (S.settings?.provider === 'ollama' && S.cpuOnly === undefined && r.done > 0) {
+      api('/api/ollama/status').then(o => { S.cpuOnly = o.gpu === false; }).catch(() => { });
+    }
+    el.innerHTML = `<div class="spin"></div> Lendo o capítulo pra IA · ${r.done}/${r.total}${S.cpuOnly ? ' · só no processador' : ''}`;
+    el.title = S.cpuOnly ? 'O Ollama está rodando só no processador, por isso é lento. Atualize o Ollama (ollama.com) pra ele usar a sua placa de vídeo AMD.' : 'A IA está lendo os quadros agora, assim o roteiro sai bem mais rápido depois.';
+    readTimer = setTimeout(() => pollReading(), 3000);
+  } else if (r.total && r.done >= r.total) {
+    el.className = 'readpill ok'; el.innerHTML = `${icon('check', 'sm')} Capítulo lido`;
+    el.title = 'Os quadros já foram lidos. O roteiro vai sair rápido.';
+  } else if (r.error) {
+    el.className = 'readpill warn'; el.innerHTML = `${icon('alert', 'sm')} Leitura parou`;
+    el.title = r.error;
+    el.onclick = () => pollReading(true);
+  } else el.className = 'readpill hidden';
 }
 
 /* ---------- filtros ---------- */

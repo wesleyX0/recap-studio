@@ -483,3 +483,9 @@ td.c-img img { width: 76px; height: 96px; }
 .capinfo .muted { font-size: 12px; }
 .exp-done { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; padding: 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--ok, #22c55e) 40%, transparent); background: color-mix(in srgb, var(--ok, #22c55e) 10%, transparent); }
 .exp-progress { margin-top: 14px; }
+
+/* leitura do capítulo */
+.readpill { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 99px; background: var(--soft); color: var(--text-2); margin-right: 12px; cursor: default; }
+.readpill .spin { width: 12px; height: 12px; }
+.readpill.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.readpill.warn { color: #d97706; background: color-mix(in srgb, #d97706 12%, transparent); cursor: pointer; }

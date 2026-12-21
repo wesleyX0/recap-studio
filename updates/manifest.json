@@ -1,9 +1,10 @@
 {
-  "version": "2.3.0",
+  "version": "2.4.0",
   "notes": [
-    "Cortes menores: quadros grandes com vários painéis agora viram várias cenas, cada uma do tamanho certo pro vídeo",
-    "Movimento mais lento e suave, no ritmo dos canais de recap (zoom de 7% e pan devagar ao longo da cena)",
-    "Quadros deitados preenchem a tela; quadros altos aparecem inteiros com fundo desfocado e descem devagar"
+    "O app lê o capítulo sozinho logo depois dos cortes (e ao abrir um capítulo), em segundo plano",
+    "Roteiro muito mais rápido: escreve a partir dessa leitura, com o capítulo inteiro de contexto",
+    "Cancelar agora para na hora",
+    "Aviso quando o Ollama está usando só o processador"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -13,7 +14,7 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "37fae62d5d69bae191f3599c6001efdbdbcb8b92bf59e905be517829c6ae13d8"
+      "sha256": "c1d61c4d3d06b21929ceeaf3ed6a98613c49ac47a784802968f24502f0838327"
     },
     {
       "path": "backend/core/__init__.py",
@@ -53,7 +54,7 @@
     {
       "path": "backend/core/script_ai.py",
       "url": "../backend/core/script_ai.py",
-      "sha256": "04631127d743f131dd70e27d9ff0eaa5603446961e1e689c8708939456c3b073"
+      "sha256": "19e2a8d1565ae1e652fb53d02470dfcb8f2a363721feda066905ff2f281d05d4"
     },
     {
       "path": "backend/core/tts.py",
@@ -63,12 +64,12 @@
     {
       "path": "backend/static/app.css",
       "url": "../backend/static/app.css",
-      "sha256": "e8d6a62cc19b6751d14888b967072b24bf3bdb29ed2a03d9d998d0b4c79797a4"
+      "sha256": "4129603875e9385bd0a5fd4f9adb0450167ecd2e6cf1cc3a4071e700e7de2813"
     },
     {
       "path": "backend/static/app.js",
       "url": "../backend/static/app.js",
-      "sha256": "8d26816e27597854db1ba069ae459a615455b072288fbd9fe6389a37a077d42b"
+      "sha256": "ed596880ebe32befb3687d6fcd3d1085f090908a1a07f59d026a475efa508d9a"
     },
     {
       "path": "backend/static/icon.png",
@@ -98,7 +99,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "dbb0673960b73a821efe4d60fad04da58129fbf56d01bc8a99424fb4644525d2"
+      "sha256": "d4b6513a6abce78e036328216dd18fe11e3a874c0f53f3b65a8cb9e770835c0d"
     },
     {
       "path": "app/preload.js",

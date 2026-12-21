@@ -25,7 +25,7 @@ from PIL import Image
 
 from core import capcut, panels, render, script_ai, tts
 
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
@@ -224,7 +224,7 @@ def ollama_status():
     except Exception:  # noqa: BLE001
         return {"running": False, "models": [], "vision": []}
     vision = [m for m in ms if any(h in m for h in VISION_HINTS)]
-    return {"running": True, "models": ms, "vision": vision}
+    return {"running": True, "models": ms, "vision": vision, "gpu": script_ai.ollama_on_gpu(s["ollama_url"])}
 
 
 @app.post("/api/ollama/pull")
@@ -462,6 +462,7 @@ def detect(slug: str, body: dict):
         update_project(slug, {"comic": body["comic"]})
 
     def work(job):
+        stop_reader(slug)
         d = pdir(slug)
         pages = sorted((f for f in (d / "pages").iterdir() if f.is_file()), key=lambda f: natural_key(f.name))
         if not pages:
@@ -494,6 +495,7 @@ def detect(slug: str, body: dict):
                 p["scenes"].append(sc)
                 job["progress"] = 0.3 + 0.7 * (i + 1) / max(1, len(boxes))
             save(slug, p)
+        start_reader(slug)   # já começa a ler os quadros pro roteiro
         return {"scenes": len(boxes)}
     return {"job": start_job(work)}
 
@@ -563,6 +565,115 @@ def delete_scenes(slug: str, body: dict):
     return get_project(slug)
 
 
+# ---------------------------------------------------------------- leitura do capítulo
+
+readers: dict[str, dict] = {}
+
+
+def ai_ready(cfg: dict) -> bool:
+    return cfg.get("provider") == "ollama" or bool((cfg.get("gemini_key") or "").strip())
+
+
+def read_batch_size(cfg: dict) -> int:
+    return 2 if cfg.get("provider") == "ollama" else 8
+
+
+def unread(p: dict, ids: set | None = None) -> list[tuple[int, dict]]:
+    return [(n, s) for n, s in enumerate(p["scenes"], 1)
+            if not s.get("skip") and (not ids or s["id"] in ids)
+            and (s.get("read") or {}).get("v") != s.get("img_v")]
+
+
+def read_missing(slug: str, ids: set | None, stop, progress=None) -> None:
+    """Lê (com a IA de visão) as cenas que ainda não foram lidas e guarda o texto na cena."""
+    cfg = load_settings()
+    p = load(slug)
+    todo = unread(p, ids)
+    total = len(todo)
+    bs = read_batch_size(cfg)
+    for b in range(0, total, bs):
+        if stop():
+            raise script_ai.Cancelled()
+        chunk = todo[b:b + bs]
+        res = None
+        for attempt in range(3):
+            try:
+                res = script_ai.read_scenes(cfg.get("provider", "gemini"), cfg,
+                                            [(n, scene_img(slug, s)) for n, s in chunk], p["lang"], stop)
+                break
+            except RuntimeError as e:
+                if "429" in str(e) and attempt < 2:
+                    time.sleep(30)
+                    continue
+                raise
+        with lock:
+            cur = load(slug)
+            by_id = {s["id"]: s for s in cur["scenes"]}
+            for n, s in chunk:
+                c = by_id.get(s["id"])
+                if c and c.get("img_v") == s.get("img_v"):
+                    c["read"] = {"v": s.get("img_v"), "t": res.get(n, "")}
+            save(slug, cur)
+        if progress:
+            progress(min(total, b + len(chunk)), total)
+
+
+def start_reader(slug: str) -> None:
+    """Lê o capítulo em segundo plano logo depois dos cortes, pro roteiro sair rápido depois."""
+    r = readers.get(slug)
+    if r and r.get("running"):
+        return
+    cfg = load_settings()
+    if not ai_ready(cfg):
+        return
+    try:
+        p = load(slug)
+    except Exception:  # noqa: BLE001
+        return
+    todo = unread(p)
+    if not todo:
+        return
+    st = {"running": True, "done": 0, "total": len(todo), "error": None, "stop": False}
+    readers[slug] = st
+
+    def run():
+        try:
+            def prog(d, t):
+                st["done"], st["total"] = d, t
+            read_missing(slug, None, lambda: st["stop"], prog)
+        except script_ai.Cancelled:
+            pass
+        except Exception as e:  # noqa: BLE001
+            st["error"] = str(e)
+        finally:
+            st["running"] = False
+    threading.Thread(target=run, daemon=True).start()
+
+
+def stop_reader(slug: str, wait: bool = True) -> None:
+    r = readers.get(slug)
+    if not r:
+        return
+    r["stop"] = True
+    while wait and r.get("running"):
+        time.sleep(0.1)
+
+
+@app.get("/api/projects/{slug}/reading")
+def reading_status(slug: str):
+    p = load(slug)
+    act = [s for s in p["scenes"] if not s.get("skip")]
+    done = sum(1 for s in act if (s.get("read") or {}).get("v") == s.get("img_v"))
+    r = readers.get(slug) or {}
+    return {"done": done, "total": len(act), "running": bool(r.get("running")), "error": r.get("error")}
+
+
+@app.post("/api/projects/{slug}/reading")
+def reading_start(slug: str):
+    start_reader(slug)
+    return reading_status(slug)
+
+
 # ---------------------------------------------------------------- roteiro
 
 @app.post("/api/projects/{slug}/script")
@@ -574,46 +685,67 @@ def make_script(slug: str, body: dict):
 
     def work(job):
         cfg = load_settings()
+        stop = lambda: bool(job.get("cancel"))  # noqa: E731
+        provider = cfg.get("provider", "gemini")
         p = load(slug)
-        mem_f = series_file(p["series"])
-        memory = mem_f.read_text(encoding="utf-8") if mem_f.exists() else ""
-        todo = [(n, s) for n, s in enumerate(p["scenes"], 1) if not s.get("skip") and (not ids or s["id"] in ids)]
-        if not todo:
+        todo_ids = {s["id"] for s in p["scenes"] if not s.get("skip") and (not ids or s["id"] in ids)}
+        if not todo_ids:
             raise RuntimeError("Nenhuma cena pra escrever.")
-        batch = max(4, int(cfg.get("batch", 12))) if cfg.get("provider") != "ollama" else 4
-        previous = ""
-        for b in range(0, len(todo), batch):
-            check_cancel(job)
-            chunk = todo[b:b + batch]
-            job["message"] = f"Escrevendo as cenas {chunk[0][0]} a {chunk[-1][0]}..."
-            res = None
-            for attempt in range(3):
-                try:
-                    res = script_ai.write_script(cfg.get("provider", "gemini"), cfg,
-                                                 [(n, scene_img(slug, s)) for n, s in chunk],
-                                                 p["lang"], p["style"], p["guidance"], memory, previous,
-                                                 p.get("restructure", False))
-                    break
-                except RuntimeError as e:
-                    if "429" in str(e) and attempt < 2:  # limite por minuto do plano grátis
-                        job["message"] = "Limite da IA por minuto, esperando 30s..."
-                        time.sleep(30)
-                        continue
-                    raise
-            memory = res["memory"]
-            with lock:
-                cur = load(slug)
-                by_id = {s["id"]: s for s in cur["scenes"]}
-                for n, s in chunk:
-                    if n in res["lines"] and s["id"] in by_id:
-                        tgt = by_id[s["id"]]
-                        if tgt.get("text") != res["lines"][n]:
-                            tgt["text"], tgt["audio"], tgt["dur"] = res["lines"][n], None, None
-                save(slug, cur)
-            previous = "\n".join(res["lines"].get(n, "") for n, _ in chunk[-4:])
-            job["progress"] = min(1.0, (b + len(chunk)) / len(todo))
-            mem_f.write_text(memory, encoding="utf-8")
-        return {"scenes": len(todo)}
+        try:
+            # 1) leitura dos quadros (a parte lenta) — normalmente já foi feita em segundo plano
+            stop_reader(slug)
+            missing = unread(p, todo_ids)
+            if missing:
+                def prog(d, t):
+                    job["message"] = f"Lendo os quadros... {d} de {t}"
+                    job["progress"] = d / t * 0.7
+                job["message"] = f"Lendo os quadros... 0 de {len(missing)}"
+                read_missing(slug, todo_ids, stop, prog)
+            base = 0.7 if missing else 0.0
+
+            # 2) roteiro só com texto: rápido, e com o capítulo todo de contexto
+            p = load(slug)
+            mem_f = series_file(p["series"])
+            memory = mem_f.read_text(encoding="utf-8") if mem_f.exists() else ""
+            todo = [(n, s) for n, s in enumerate(p["scenes"], 1) if s["id"] in todo_ids]
+            batch = 60 if provider != "ollama" else 24
+            previous = ""
+            for b in range(0, len(todo), batch):
+                check_cancel(job)
+                chunk = todo[b:b + batch]
+                job["message"] = f"Escrevendo o roteiro: cenas {chunk[0][0]} a {chunk[-1][0]}..."
+                readings = {n: (s.get("read") or {}).get("t", "") for n, s in chunk}
+                res = None
+                for attempt in range(3):
+                    try:
+                        res = script_ai.write_script(provider, cfg, [(n, None) for n, _ in chunk],
+                                                     p["lang"], p["style"], p["guidance"], memory, previous,
+                                                     p.get("restructure", False), readings=readings, stop=stop)
+                        break
+                    except RuntimeError as e:
+                        if "429" in str(e) and attempt < 2:
+                            job["message"] = "Limite da IA por minuto, esperando 30s..."
+                            for _ in range(60):
+                                check_cancel(job)
+                                time.sleep(0.5)
+                            continue
+                        raise
+                memory = res["memory"]
+                with lock:
+                    cur = load(slug)
+                    by_id = {s["id"]: s for s in cur["scenes"]}
+                    for n, s in chunk:
+                        if n in res["lines"] and s["id"] in by_id:
+                            tgt = by_id[s["id"]]
+                            if tgt.get("text") != res["lines"][n]:
+                                tgt["text"], tgt["audio"], tgt["dur"] = res["lines"][n], None, None
+                    save(slug, cur)
+                previous = "\n".join(res["lines"].get(n, "") for n, _ in chunk[-4:])
+                job["progress"] = base + (1 - base) * min(1.0, (b + len(chunk)) / len(todo))
+                mem_f.write_text(memory, encoding="utf-8")
+        except script_ai.Cancelled:
+            raise JobCancelled() from None
+        return {"scenes": len(todo_ids)}
     return {"job": start_job(work)}
 
 
