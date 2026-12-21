@@ -31,6 +31,7 @@ const IC = {
   minus: '<path d="M5 12h14"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
   left: '<path d="M15 6l-6 6 6 6"/>',
+  right: '<path d="M9 6l6 6-6 6"/>',
   split: '<path d="M3 12h18M12 3v5m0 0l-3-3m3 3l3-3M12 21v-5m0 0l-3 3m3-3l3 3"/>',
   merge: '<path d="M12 3v7m0 0l-3-3m3 3l3-3M12 21v-7m0 0l-3 3m3-3l3 3M4 12h16"/>',
   eyeoff: '<path d="M3 3l18 18M10.6 10.6a2 2 0 002.8 2.8M9.9 5.2A9.8 9.8 0 0112 5c5 0 9 4.5 10 7-.4 1-1.2 2.3-2.4 3.6M6.6 6.6C4.6 8 3.4 10 3 12c1 2.5 5 7 9 7 1.6 0 3-.4 4.3-1.1"/>',
@@ -285,7 +286,7 @@ function renderTitle() {
       ]);
     };
     ex.classList.remove('hidden');
-    ex.innerHTML = `${icon('film')} Prévia e exportar`;
+    ex.innerHTML = `${icon('export')} Exportar para o CapCut`;
     ex.disabled = !S.P.scenes.length;
   } else { cr.innerHTML = ''; ex.classList.add('hidden'); }
 }
@@ -481,11 +482,11 @@ function fillRow(tr, s, n) {
   ta.onfocus = () => setActive(s.id, false);
   $('input', tr).onchange = e => { e.target.checked ? S.sel.add(s.id) : S.sel.delete(s.id); renderFilters(); };
   $('img', tr).onclick = () => setActive(s.id, true);
+  tr.onclick = e => { if (!e.target.closest('button,input,textarea')) setActive(s.id, false); };
   $('.c-num', tr).onclick = () => setActive(s.id, true);
   const pl = $('.play', tr); if (pl) pl.onclick = () => playScene(s);
   $('.fxbtn', tr).onclick = e => menu(e.currentTarget, Object.entries(S.meta.effects).map(([k, v]) => ({ label: v, cls: (s.effect || 'none') === k ? 'on' : '', fn: () => saveScenes([{ id: s.id, effect: k }]) })));
   $('.c-more button', tr).onclick = e => menu(e.currentTarget, [
-    { label: 'Ver prévia da cena', icon: 'eye', fn: () => scenePreview(s.id) },
     { label: 'Escrever com a IA', icon: 'sparkles', fn: () => scriptDialog([s.id]) },
     { label: s.audio ? 'Refazer narração' : 'Narrar', icon: 'mic', fn: () => runJob(`/api/projects/${S.P.slug}/tts`, { ids: [s.id], redo: true }, { label: 'Narrando...' }) },
     '-',
@@ -524,6 +525,7 @@ function setActive(id, scroll) {
   S.active = id;
   $$('#tbody tr').forEach(tr => tr.classList.toggle('active', tr.dataset.id === id));
   $$('.box').forEach(b => b.classList.toggle('active', b.dataset.id === id));
+  renderSceneView();
   if (scroll) {
     const box = $(`.box[data-id="${id}"]`); if (box) box.scrollIntoView({ block: 'center', behavior: 'smooth' });
     const tr = $(`#tbody tr[data-id="${id}"]`); if (tr) tr.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -545,28 +547,59 @@ function playScene(s) {
 function renderSide() {
   const side = $('#side'); if (!side) return;
   const P = S.P;
-  side.innerHTML = `
-    <div class="side-head"><span class="title">Capítulo</span><span class="muted" style="font-size:12px">${P.scenes.length} cenas</span><div class="grow"></div>
-      <button class="btn sm ${S.drawMode ? 'primary' : ''}" id="drawBtn" title="Desenhe um retângulo na tira pra criar uma cena">${icon('draw', 'sm')} Nova cena</button>
+  if (!S.active || !P.scenes.some(s => s.id === S.active)) S.active = P.scenes[0]?.id || null;
+  const mode = S.sideMode || 'scene';
+  const tabs = `<div class="sidetabs"><button data-m="scene" class="${mode === 'scene' ? 'on' : ''}">${icon('image', 'sm')} Cena</button><button data-m="strip" class="${mode === 'strip' ? 'on' : ''}">${icon('scissors', 'sm')} Ajustar cortes</button></div>`;
+  if (mode === 'scene') {
+    side.innerHTML = `<div class="side-head">${tabs}</div>
+      <div class="sceneview" id="scv"></div>
+      <div class="side-foot"><div class="row2"><button class="btn" id="scPrev">${icon('left', 'sm')} Anterior</button><button class="btn" id="scNext">Próxima ${icon('right', 'sm')}</button></div></div>`;
+    $('#scPrev', side).onclick = () => stepActive(-1);
+    $('#scNext', side).onclick = () => stepActive(1);
+    renderSceneView();
+  } else {
+    side.innerHTML = `<div class="side-head">${tabs}<div class="grow"></div>
+      <button class="btn sm ${S.drawMode ? 'primary' : ''}" id="drawBtn" title="Desenhe um retângulo na tira pra criar uma cena">${icon('draw', 'sm')} Nova</button>
       <div class="zoom"><button id="zOut">${icon('minus', 'sm')}</button><span id="zv">${Math.round(S.zoom * 100)}%</span><button id="zIn">${icon('plus', 'sm')}</button></div></div>
     <div class="stripview" id="sv"><div class="strip ${S.drawMode ? 'draw' : ''}" id="strip"></div></div>
-    <div class="side-foot"><div class="meta"><span>Arraste as bordas pra ajustar · duplo clique divide</span></div>
+    <div class="side-foot"><div class="meta"><span>Arraste as bordas laranja pra ajustar · duplo clique divide a cena</span></div>
       <div class="row2"><select class="select" id="comic"><option value="manhwa">Manhwa / webtoon</option><option value="manga">Mangá (páginas)</option><option value="manhua">Manhua</option></select>
-      <button class="btn" id="redetect">${icon('scissors')} Encontrar quadros</button></div></div>`;
-  $('#comic', side).value = P.comic || 'manhwa';
-  $('#comic', side).onchange = e => put('/api/projects/' + P.slug, { comic: e.target.value }).then(p => S.P = p);
-  $('#redetect', side).onclick = cutDialog;
-  $('#zIn', side).onclick = () => setZoom(S.zoom * 1.25);
-  $('#zOut', side).onclick = () => setZoom(S.zoom / 1.25);
-  $('#drawBtn', side).onclick = () => { S.drawMode = !S.drawMode; renderSide(); };
-  const strip = $('#strip', side);
-  strip.style.width = `calc(${(S.zoom * 100).toFixed(1)}% - 24px)`;
-  strip.style.margin = '12px auto';
-  (P.tiles || []).forEach((h, i) => strip.appendChild(html(`<img src="/files/${P.slug}/tiles/${String(i).padStart(3, '0')}.jpg?v=${P.tiles_v || ''}" style="aspect-ratio:${P.strip_size[0]}/${h}">`)));
-  renderBoxes();
-  setupDraw(strip);
-  if (S.active) setTimeout(() => setActive(S.active, true), 50);
+      <button class="btn" id="redetect">${icon('scissors')} Cortar de novo</button></div></div>`;
+    $('#comic', side).value = P.comic || 'manhwa';
+    $('#comic', side).onchange = e => put('/api/projects/' + P.slug, { comic: e.target.value }).then(p => S.P = p);
+    $('#redetect', side).onclick = cutDialog;
+    $('#zIn', side).onclick = () => setZoom(S.zoom * 1.25);
+    $('#zOut', side).onclick = () => setZoom(S.zoom / 1.25);
+    $('#drawBtn', side).onclick = () => { S.drawMode = !S.drawMode; renderSide(); };
+    const strip = $('#strip', side);
+    strip.style.width = `calc(${(S.zoom * 100).toFixed(1)}% - 24px)`;
+    strip.style.margin = '12px auto';
+    (P.tiles || []).forEach((h, i) => strip.appendChild(html(`<img src="/files/${P.slug}/tiles/${String(i).padStart(3, '0')}.jpg?v=${P.tiles_v || ''}" style="aspect-ratio:${P.strip_size[0]}/${h}">`)));
+    renderBoxes();
+    setupDraw(strip);
+    if (S.active) setTimeout(() => setActive(S.active, true), 50);
+  }
+  $$('.sidetabs button', side).forEach(b => b.onclick = () => { S.sideMode = b.dataset.m; S.drawMode = false; renderSide(); });
 }
+function renderSceneView() {
+  const box = $('#scv'); if (!box) return;
+  const P = S.P; const i = P.scenes.findIndex(s => s.id === S.active); const s = P.scenes[i];
+  if (!s) { box.innerHTML = '<div class="side-empty">Nenhuma cena.</div>'; return; }
+  box.innerHTML = `<div class="scv-top"><span class="scv-pill"><i class="dot"></i>Cena ${i + 1} / ${P.scenes.length}</span><span class="scv-fx">${icon('layers', 'sm')} ${esc(FX_SHORT[s.effect || 'none'])}</span></div>
+    <div class="scv-img"><img src="/files/${P.slug}/scenes/${s.id}.jpg?v=${s.img_v || ''}"></div>
+    ${s.text ? `<div class="scv-text">${esc(s.text)}</div>` : ''}`;
+  $('.scv-img img', box).ondblclick = () => { S.sideMode = 'strip'; renderSide(); };
+}
+function stepActive(d) {
+  const sc = visibleScenes().map(r => r.s); if (!sc.length) return;
+  let i = sc.findIndex(s => s.id === S.active); i = Math.max(0, Math.min(sc.length - 1, (i < 0 ? 0 : i + d)));
+  setActive(sc[i].id, true);
+}
+document.addEventListener('keydown', e => {
+  if (S.view !== 'project' || openModals.length || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); stepActive(1); }
+  if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); stepActive(-1); }
+});
 function setZoom(z) { S.zoom = Math.max(0.5, Math.min(4, z)); const sv = $('#sv'); const ratio = sv.scrollTop / Math.max(1, sv.scrollHeight); renderSide(); const n = $('#sv'); n.scrollTop = ratio * n.scrollHeight; }
 function stripScale() { const st = $('#strip'); return st ? st.clientWidth / S.P.strip_size[0] : 1; }
 
@@ -862,171 +895,75 @@ function effectsDialog() {
   };
 }
 
-/* ---------- prévia de uma cena ---------- */
-function scenePreview(id) {
-  const P = S.P; const s = P.scenes.find(x => x.id === id);
-  const [W, H] = RecapPreview.outSize(P.export.aspect, 540);
-  const m = modal({ title: `Cena ${P.scenes.indexOf(s) + 1}`, sub: FX_SHORT[s.effect || 'none'], ic: 'eye', cls: 'wide',
-    body: `<div class="mbody"><div class="pv" style="aspect-ratio:${W}/${H};max-height:62vh;margin:auto"><canvas id="spc" width="${W}" height="${H}"></canvas></div></div>`,
-    foot: `<div class="grow"></div><button class="btn" data-close>Fechar</button>`, onClose: () => { stop = true; au && au.pause(); } });
-  let stop = false, au = null;
-  const dur = (s.dur || P.export.silent_dur) + P.export.gap;
-  const ctx = $('#spc', m.el).getContext('2d');
-  RecapPreview.loadImg(`/files/${P.slug}/scenes/${s.id}.jpg?v=${s.img_v || ''}`).then(img => {
-    const R = new RecapPreview.SceneRenderer(img, W, H, s.effect || 'none', { ...P.export, text: s.text });
-    let t0 = performance.now();
-    if (s.audio) { au = new Audio(`/files/${P.slug}/audio/${s.audio}`); au.play(); }
-    const loop = () => { if (stop) return; const t = (performance.now() - t0) / 1000; if (t > dur + 0.8) { t0 = performance.now(); if (au) { au.currentTime = 0; au.play(); } } R.draw(ctx, Math.min(t, dur), dur); requestAnimationFrame(loop); };
-    loop();
-  });
-}
-
-/* ============================================================ prévia e exportar */
+/* ============================================================ exportar para o CapCut */
 async function openExport() {
   const P = S.P; if (!P || !P.scenes.length) return;
   stopAudio();
   const ex = { ...P.export };
   const scenes = P.scenes.filter(s => !s.skip);
-  const fpsQ = () => ex.fps;
-  const timeline = () => { let t = 0; return scenes.map(s => { const d = Math.ceil(((s.dur || ex.silent_dur) + ex.gap) * fpsQ()) / fpsQ(); const r = { s, t0: t, d }; t += d; return r; }); };
-  let TL = timeline(), total = TL.reduce((a, r) => a + r.d, 0);
-  const noVoice = scenes.filter(s => s.text && !s.audio).length;
-  const m = modal({ cls: 'xwide', title: 'Prévia e exportar', sub: 'A prévia roda no seu PC com as imagens, efeitos e narrações reais.', ic: 'film',
-    body: `<div class="split" style="flex:1;min-height:0;grid-template-columns:1fr 380px">
-      <div class="player"><div class="pv" id="pvbox"><canvas id="pvc"></canvas></div>
-        <div class="scrub"><button class="roundbtn" id="pp">${icon('play', 'sm')}</button><input type="range" id="seek" min="0" max="1000" value="0"><span class="t" id="tt">0:00 / ${fmtClock(total)}</span></div>
-        <div class="timeline" id="tl"></div></div>
-      <div class="expside">
-        <div class="section-t">Formato</div>
-        <div class="aspects">${[['16:9', 'YouTube', 30, 17], ['9:16', 'Shorts', 17, 30], ['1:1', 'Quadrado', 24, 24], ['4:5', 'Feed', 22, 27]].map(([a, l, w, h]) => `<div class="asp ${ex.aspect === a ? 'on' : ''}" data-a="${a}"><div class="shape"><i style="width:${w}px;height:${h}px"></i></div><b>${a}</b><span>${l}</span></div>`).join('')}</div>
-        <div class="row2"><div class="field"><label>Resolução</label><select class="select" id="eH"><option value="720">720p</option><option value="1080">1080p (Full HD)</option><option value="1440">1440p (2K)</option></select></div>
-          <div class="field"><label>Quadros por segundo</label><select class="select" id="eF"><option>24</option><option>30</option><option>60</option></select></div></div>
-        <div class="field"><label>Fundo</label><div class="seg" id="eBg"><button data-v="blur">Imagem desfocada</button><button data-v="black">Preto</button></div></div>
-        <div class="field" id="blurF"><label>Desfoque do fundo <b id="bv" style="color:var(--text)">${ex.blur}</b></label><input type="range" id="eBlur" min="10" max="100" step="5" value="${ex.blur}"></div>
-        <div class="toggle-row"><div><b>Legendas no vídeo</b><span>Texto da narração queimado na imagem</span></div><label class="switch"><input type="checkbox" id="eCap" ${ex.captions ? 'checked' : ''}><i></i></label></div>
-        <div class="field ${ex.captions ? '' : 'hidden'}" id="capPosF"><div class="seg" id="ePos"><button data-v="bottom">Embaixo</button><button data-v="center">No meio</button></div></div>
-        <div class="field"><label>Marca d'água</label><input class="input" id="eWm" value="${esc(ex.watermark)}" placeholder="Ex.: @SeuCanal"></div>
-        <div class="field"><label>Música de fundo</label><div style="display:flex;gap:8px"><input class="input" id="eMus" value="${esc(ex.music)}" placeholder="Nenhuma" readonly><button class="btn icon" id="eMusPick" title="Escolher">${icon('music')}</button><button class="btn icon" id="eMusClr" title="Remover">${icon('x')}</button></div></div>
-        <div class="field ${ex.music ? '' : 'hidden'}" id="musVolF"><label>Volume da música <b id="mv" style="color:var(--text)">${Math.round(ex.music_vol * 100)}%</b></label><input type="range" id="eMusVol" min="2" max="40" value="${Math.round(ex.music_vol * 100)}"></div>
-        <div class="row2"><div class="field"><label>Pausa entre falas</label><select class="select" id="eGap"><option value="0">Nenhuma</option><option value="0.15">Curta</option><option value="0.25">Normal</option><option value="0.5">Longa</option></select></div>
-          <div class="field"><label>Cena sem fala</label><select class="select" id="eSil"><option value="1.5">1,5 s</option><option value="2.5">2,5 s</option><option value="3.5">3,5 s</option></select></div></div>
-        <div id="expArea"></div>
-      </div></div>`,
-    onClose: () => { stop = true; pauseAll(); },
+  const noText = scenes.filter(s => !s.text).length, noVoice = scenes.filter(s => s.text && !s.audio).length;
+  const total = scenes.reduce((a, s) => a + (s.dur || ex.silent_dur) + ex.gap, 0);
+  let st = { found: true, running: false, dir: '' };
+  try { st = await api('/api/capcut/status'); } catch (e) { }
+  const m = modal({ cls: 'wide', title: 'Exportar para o CapCut', sub: 'O projeto aparece pronto na tela inicial do CapCut, já editado.', ic: 'export',
+    body: `<div class="mbody">
+      <div class="capsum">
+        <div class="capthumbs">${scenes.slice(0, 6).map(s => `<img src="/files/${P.slug}/scenes/${s.id}_t.jpg?v=${s.img_v || ''}">`).join('')}</div>
+        <div class="capinfo"><b>${esc(P.name)}</b><span>${scenes.length} cenas · ~${fmtClock(total)} de vídeo</span>
+          <span class="muted">Imagens com movimento, narração, legendas e música vão direto para a linha do tempo.</span></div>
+      </div>
+      ${!st.found ? `<div class="check callout warn">${icon('alert')}<div><b>Não achei o CapCut neste PC</b><span>Abra o CapCut uma vez ou escolha a pasta de projetos dele em Configurações.</span></div></div>` : ''}
+      ${noText || noVoice ? `<div class="check callout warn">${icon('alert')}<div><b>${noText ? `${noText} cenas sem roteiro` : ''}${noText && noVoice ? ' e ' : ''}${noVoice ? `${noVoice} sem narração` : ''}</b><span>Elas entram sem fala, com ${String(ex.silent_dur).replace('.', ',')} s de duração.</span></div></div>` : ''}
+      <div class="field"><label>Nome do projeto no CapCut</label><input class="input" id="eName" value="${esc(P.name)}"></div>
+      <div class="section-t">Formato</div>
+      <div class="aspects">${[['16:9', 'YouTube', 30, 17], ['9:16', 'Shorts', 17, 30], ['1:1', 'Quadrado', 24, 24], ['4:5', 'Feed', 22, 27]].map(([a, l, w, h]) => `<div class="asp ${ex.aspect === a ? 'on' : ''}" data-a="${a}"><div class="shape"><i style="width:${w}px;height:${h}px"></i></div><b>${a}</b><span>${l}</span></div>`).join('')}</div>
+      <div class="row2"><div class="field"><label>Resolução</label><select class="select" id="eH"><option value="720">720p</option><option value="1080">1080p (Full HD)</option><option value="1440">1440p (2K)</option><option value="2160">4K</option></select></div>
+        <div class="field"><label>Quadros por segundo</label><select class="select" id="eF"><option>24</option><option>30</option><option>60</option></select></div></div>
+      <div class="row2"><div class="field"><label>Fundo atrás da imagem</label><div class="seg" id="eBg"><button data-v="blur">Desfocado</button><button data-v="black">Preto</button></div></div>
+        <div class="field"><label>Pausa entre falas</label><select class="select" id="eGap"><option value="0">Nenhuma</option><option value="0.15">Curta</option><option value="0.25">Normal</option><option value="0.5">Longa</option></select></div></div>
+      <div class="toggle-row"><div><b>Legendas</b><span>Coloca o texto da narração numa faixa de legenda, editável no CapCut</span></div><label class="switch"><input type="checkbox" id="eCap" ${ex.captions ? 'checked' : ''}><i></i></label></div>
+      <div class="field ${ex.captions ? '' : 'hidden'}" id="capPosF"><div class="seg" id="ePos"><button data-v="bottom">Embaixo</button><button data-v="middle">No meio</button><button data-v="top">Em cima</button></div></div>
+      <div class="field"><label>Música de fundo (opcional)</label><div style="display:flex;gap:8px"><input class="input" id="eMus" value="${esc(ex.music)}" placeholder="Nenhuma" readonly><button class="btn icon" id="eMusPick" title="Escolher">${icon('music')}</button><button class="btn icon" id="eMusClr" title="Remover">${icon('x')}</button></div></div>
+      <div class="field ${ex.music ? '' : 'hidden'}" id="musVolF"><label>Volume da música <b id="mv" style="color:var(--text)">${Math.round(ex.music_vol * 100)}%</b></label><input type="range" id="eMusVol" min="2" max="40" value="${Math.round(ex.music_vol * 100)}"></div>
+      <div id="expArea"></div></div>`,
+    foot: `<div class="grow"></div><button class="btn" data-close>Fechar</button><button class="btn primary" id="xGo">${icon('export')} Enviar para o CapCut</button>`,
   });
   const el = m.el;
-  $('#eH', el).value = String(ex.height); $('#eF', el).value = String(ex.fps);
+  $('#eH', el).value = String(ex.height); if (!$('#eH', el).value) $('#eH', el).value = '1080';
+  $('#eF', el).value = String(ex.fps); if (!$('#eF', el).value) $('#eF', el).value = '30';
   $('#eGap', el).value = String(ex.gap); if (!$('#eGap', el).value) $('#eGap', el).value = '0.25';
-  $('#eSil', el).value = String(ex.silent_dur); if (!$('#eSil', el).value) $('#eSil', el).value = '2.5';
+  if (ex.caption_pos === 'center') ex.caption_pos = 'middle';
   const segSet = (id, v) => $$(`#${id} button`, el).forEach(b => b.classList.toggle('on', b.dataset.v === v));
-  segSet('eBg', ex.background); segSet('ePos', ex.caption_pos);
-  $('#blurF', el).classList.toggle('hidden', ex.background === 'black');
-
-  // player
-  const cv = $('#pvc', el); const ctx = cv.getContext('2d');
-  let W, H, stop = false, playing = false, t = 0, last = 0, curIdx = -1, imgs = {}, rends = {};
-  const audios = {};
-  scenes.forEach(s => { if (s.audio) { const a = new Audio(`/files/${P.slug}/audio/${s.audio}`); a.preload = 'auto'; audios[s.id] = a; } });
-  const pauseAll = () => Object.values(audios).forEach(a => a.pause());
-  const setupCanvas = () => {
-    [W, H] = RecapPreview.outSize(ex.aspect, 720); cv.width = W; cv.height = H;
-    const box = $('#pvbox', el); box.style.aspectRatio = ''; rends = {};
-    const fit = () => { const bw = box.clientWidth, bh = box.clientHeight; const k = Math.min(bw / W, bh / H); cv.style.width = W * k + 'px'; cv.style.height = H * k + 'px'; };
-    fit(); new ResizeObserver(fit).observe(box);
-  };
-  setupCanvas();
-  const renderer = r => {
-    const key = r.s.id; if (rends[key]) return rends[key];
-    const im = imgs[key]; if (!im) return null;
-    return rends[key] = new RecapPreview.SceneRenderer(im, W, H, r.s.effect || 'none', { ...ex, text: r.s.text });
-  };
-  scenes.forEach(s => RecapPreview.loadImg(`/files/${P.slug}/scenes/${s.id}.jpg?v=${s.img_v || ''}`).then(im => { imgs[s.id] = im; if (!playing) draw(); }));
-  const tlEl = $('#tl', el);
-  const buildTL = () => {
-    tlEl.innerHTML = '';
-    TL.forEach((r, i) => { const d = html(`<div class="tl" style="width:${Math.max(40, r.d * 16)}px;background-image:url('/files/${P.slug}/scenes/${r.s.id}_t.jpg?v=${r.s.img_v || ''}')"><span>${r.d.toFixed(1)}s</span></div>`); d.onclick = () => seekTo(r.t0 + 0.01); tlEl.appendChild(d); });
-  };
-  buildTL();
-  const idxAt = tt => { let i = TL.findIndex(r => tt < r.t0 + r.d); return i < 0 ? TL.length - 1 : i; };
-  const draw = () => {
-    const i = idxAt(t); const r = TL[i]; if (!r) return;
-    const R = renderer(r);
-    if (R) R.draw(ctx, t - r.t0, r.d); else { ctx.fillStyle = '#111'; ctx.fillRect(0, 0, W, H); }
-    if (i !== curIdx) {
-      $$('.tl', tlEl).forEach((x, k) => x.classList.toggle('on', k === i));
-      const on = $$('.tl', tlEl)[i]; if (on) on.scrollIntoView({ inline: 'nearest', block: 'nearest' });
-      if (playing) { pauseAll(); const a = audios[r.s.id]; if (a) { a.currentTime = Math.max(0, t - r.t0); a.play().catch(() => { }); } }
-      curIdx = i;
-    }
-    $('#seek', el).value = Math.round(t / total * 1000);
-    $('#tt', el).textContent = `${fmtClock(t)} / ${fmtClock(total)}`;
-  };
-  const loop = now => {
-    if (stop) return;
-    if (playing) { t += (now - last) / 1000; last = now; if (t >= total) { t = total - 0.001; setPlay(false); } draw(); }
-    requestAnimationFrame(loop);
-  };
-  const setPlay = v => {
-    playing = v; $('#pp', el).innerHTML = icon(v ? 'pause' : 'play', 'sm');
-    if (v) { if (t >= total - 0.01) t = 0; last = performance.now(); curIdx = -1; } else pauseAll();
-  };
-  const seekTo = tt => { t = Math.max(0, Math.min(total - 0.001, tt)); curIdx = -1; if (!playing) { pauseAll(); } draw(); };
-  $('#pp', el).onclick = () => setPlay(!playing);
-  $('#seek', el).oninput = e => seekTo(e.target.value / 1000 * total);
-  requestAnimationFrame(loop);
-  setTimeout(draw, 300);
-
-  const changed = () => { rends = {}; TL = timeline(); total = TL.reduce((a, r) => a + r.d, 0); buildTL(); curIdx = -1; draw(); put('/api/projects/' + P.slug, { export: ex }).then(p => { S.P = p; }); };
-  $$('.asp', el).forEach(a => a.onclick = () => { ex.aspect = a.dataset.a; $$('.asp', el).forEach(x => x.classList.toggle('on', x === a)); setupCanvas(); changed(); });
-  $('#eH', el).onchange = e => { ex.height = +e.target.value; changed(); };
-  $('#eF', el).onchange = e => { ex.fps = +e.target.value; changed(); };
-  $$('#eBg button', el).forEach(b => b.onclick = () => { ex.background = b.dataset.v; segSet('eBg', ex.background); $('#blurF', el).classList.toggle('hidden', ex.background === 'black'); changed(); });
-  $('#eBlur', el).oninput = e => { $('#bv', el).textContent = e.target.value; };
-  $('#eBlur', el).onchange = e => { ex.blur = +e.target.value; changed(); };
-  $('#eCap', el).onchange = e => { ex.captions = e.target.checked; $('#capPosF', el).classList.toggle('hidden', !ex.captions); changed(); };
-  $$('#ePos button', el).forEach(b => b.onclick = () => { ex.caption_pos = b.dataset.v; segSet('ePos', ex.caption_pos); changed(); });
-  $('#eWm', el).onchange = e => { ex.watermark = e.target.value; changed(); };
-  $('#eGap', el).onchange = e => { ex.gap = +e.target.value; changed(); };
-  $('#eSil', el).onchange = e => { ex.silent_dur = +e.target.value; changed(); };
-  $('#eMusPick', el).onclick = async () => { if (!D) { toast('Disponível no app instalado.'); return; } const p = await D.pickAudio(); if (p.length) { ex.music = p[0]; $('#eMus', el).value = p[0]; $('#musVolF', el).classList.remove('hidden'); changed(); } };
-  $('#eMusClr', el).onclick = () => { ex.music = ''; $('#eMus', el).value = ''; $('#musVolF', el).classList.add('hidden'); changed(); };
+  segSet('eBg', ex.background); segSet('ePos', ex.caption_pos || 'bottom');
+  $$('.asp', el).forEach(a => a.onclick = () => { ex.aspect = a.dataset.a; $$('.asp', el).forEach(x => x.classList.toggle('on', x === a)); });
+  $('#eH', el).onchange = e => { ex.height = +e.target.value; };
+  $('#eF', el).onchange = e => { ex.fps = +e.target.value; };
+  $('#eGap', el).onchange = e => { ex.gap = +e.target.value; };
+  $$('#eBg button', el).forEach(b => b.onclick = () => { ex.background = b.dataset.v; segSet('eBg', ex.background); });
+  $('#eCap', el).onchange = e => { ex.captions = e.target.checked; $('#capPosF', el).classList.toggle('hidden', !ex.captions); };
+  $$('#ePos button', el).forEach(b => b.onclick = () => { ex.caption_pos = b.dataset.v; segSet('ePos', ex.caption_pos); });
+  $('#eMusPick', el).onclick = async () => { if (!D) { toast('Disponível no app instalado.'); return; } const p = await D.pickAudio(); if (p.length) { ex.music = p[0]; $('#eMus', el).value = p[0]; $('#musVolF', el).classList.remove('hidden'); } };
+  $('#eMusClr', el).onclick = () => { ex.music = ''; $('#eMus', el).value = ''; $('#musVolF', el).classList.add('hidden'); };
   $('#eMusVol', el).oninput = e => $('#mv', el).textContent = e.target.value + '%';
-  $('#eMusVol', el).onchange = e => { ex.music_vol = +e.target.value / 100; changed(); };
-
-  // exportar
-  const area = $('#expArea', el);
-  const showButtons = () => {
-    const last = S.P.last_export;
-    area.innerHTML = `${noVoice ? `<div class="check callout warn">${icon('alert')}<div><b>${noVoice} cenas sem narração</b><span>Elas entram em silêncio. Gere a narração antes, se quiser.</span></div></div>` : ''}
-      <button class="btn primary lg block" id="xMp4">${icon('export')} Exportar MP4</button>
-      <div class="row2" style="margin-top:8px"><button class="btn block" id="xCap">${icon('film')} Pacote CapCut</button><button class="btn block" id="xSrt">${icon('sub')} Legenda .srt</button></div>
-      ${last && last.file && last.kind === 'mp4' ? `<p class="hint" style="margin-top:10px">Último vídeo: <a href="#" id="xLast" class="link">abrir pasta</a></p>` : ''}`;
-    $('#xMp4', area).onclick = () => doExport(false);
-    $('#xCap', area).onclick = () => doExport(true);
-    $('#xSrt', area).onclick = async () => { const txt = await (await api(`/api/projects/${P.slug}/srt`)).text(); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain' })); a.download = `${P.name}.srt`; a.click(); };
-    if ($('#xLast', area)) $('#xLast', area).onclick = e => { e.preventDefault(); D ? D.showItem(last.file) : null; };
-  };
-  const doExport = async capcut => {
-    setPlay(false);
-    await put('/api/projects/' + P.slug, { export: ex });
-    area.innerHTML = `<div class="exp-progress"><div style="display:flex;align-items:center;gap:8px"><div class="spin"></div><b id="xMsg">Preparando...</b></div><div class="bar"><i id="xBar" style="width:0%"></i></div><div class="hint" id="xPct">0%</div>
-      <button class="btn sm" id="xCancel" style="margin-top:8px">Cancelar</button></div>`;
-    const onJob = () => { if (!S.job) return; $('#xMsg', area) && ($('#xMsg', area).textContent = S.job.message); const p = Math.round(S.job.progress * 100); $('#xBar', area) && ($('#xBar', area).style.width = p + '%'); $('#xPct', area) && ($('#xPct', area).textContent = p + '%'); };
+  $('#eMusVol', el).onchange = e => { ex.music_vol = +e.target.value / 100; };
+  const area = $('#expArea', el), go = $('#xGo', el);
+  go.onclick = async () => {
+    go.disabled = true;
+    area.innerHTML = `<div class="exp-progress"><div style="display:flex;align-items:center;gap:8px"><div class="spin"></div><b id="xMsg">Preparando...</b></div><div class="bar"><i id="xBar" style="width:0%"></i></div></div>`;
+    const onJob = () => { if (!S.job) return; $('#xMsg', area) && ($('#xMsg', area).textContent = S.job.message); $('#xBar', area) && ($('#xBar', area).style.width = Math.round(S.job.progress * 100) + '%'); };
     document.addEventListener('jobchange', onJob);
-    $('#xCancel', area).onclick = () => S.job && post(`/api/jobs/${S.job.id}/cancel`);
-    const r = await runJob(`/api/projects/${P.slug}/render`, { capcut, export: ex }, { label: capcut ? 'Montando pacote CapCut...' : 'Exportando vídeo...' });
+    const r = await runJob(`/api/projects/${P.slug}/capcut`, { export: ex, name: $('#eName', el).value }, { label: 'Enviando para o CapCut...' });
     document.removeEventListener('jobchange', onJob);
-    if (!r) { showButtons(); return; }
-    area.innerHTML = `<div class="exp-done"><b>${icon('check')} ${capcut ? 'Pacote do CapCut pronto' : 'Vídeo exportado'}</b><div class="path">${esc(r.file || r.folder)}</div>
-      <div class="row2">${r.file ? `<button class="btn primary block" id="xOpen">${icon('play', 'sm')} Assistir</button>` : `<button class="btn primary block" id="xOpenDir">${icon('folder')} Abrir pasta</button>`}<button class="btn block" id="xShow">${icon('folder')} Mostrar na pasta</button></div></div>
-      <button class="btn ghost block" id="xAgain" style="margin-top:8px">Exportar de novo</button>`;
-    if ($('#xOpen', area)) $('#xOpen', area).onclick = () => D ? D.openPath(r.file) : window.open(r.url);
-    if ($('#xOpenDir', area)) $('#xOpenDir', area).onclick = () => D && D.openPath(r.folder);
-    $('#xShow', area).onclick = () => D && D.showItem(r.file || r.folder);
-    $('#xAgain', area).onclick = showButtons;
-    toast(capcut ? 'Pacote do CapCut pronto.' : 'Vídeo exportado!', 'ok');
+    go.disabled = false;
+    if (!r) { area.innerHTML = ''; return; }
+    S.P.export = ex;
+    area.innerHTML = `<div class="exp-done"><b>${icon('check')} Pronto! Projeto "${esc(r.name)}" criado no CapCut</b>
+      <span class="hint">${st.running ? 'O CapCut está aberto: se o projeto não aparecer na lista, feche e abra o CapCut de novo.' : 'Abra o CapCut: ele está na tela inicial, em Projetos.'}</span>
+      <div class="row2" style="margin-top:10px"><button class="btn block" id="xShow">${icon('folder')} Ver arquivos</button></div></div>`;
+    $('#xShow', area).onclick = () => D && D.openPath(r.folder);
+    area.scrollIntoView({ block: 'end', behavior: 'smooth' });
+    toast(`Projeto "${r.name}" enviado para o CapCut.`, 'ok');
   };
-  showButtons();
 }
 
 /* ============================================================ atualizações */
@@ -1099,9 +1036,9 @@ async function openSettings(focusKey) {
         <div class="hint">Precisa de um modelo que enxerga imagens. O recomendado pro seu PC é o <b>gemma3:4b</b> (3,3 GB). Com 8 GB de RAM ele é mais lento que o Gemini, mas funciona sem internet e sem chave.</div>
         <div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" id="oTest">Testar conexão</button><button class="btn sm primary" id="oPull">${icon('export', 'sm')} Baixar gemma3:4b</button></div>
       </div>
-      <div class="section-t" style="margin-top:22px">Exportação</div>
-      <div class="field"><label>Acelerar com a placa de vídeo</label><select class="select" id="sEnc"><option value="amd">AMD Radeon</option><option value="nvidia">NVIDIA GeForce</option><option value="intel">Intel</option><option value="cpu">Não usar (processador)</option></select>
-        <div class="hint">Se a placa falhar, o app usa o processador sozinho.</div></div>
+      <div class="section-t" style="margin-top:22px">CapCut</div>
+      <div class="field"><label>Pasta de projetos do CapCut</label><div class="keybox"><input class="input" id="sCap" value="${esc(s.capcut_dir || '')}" placeholder="Automático"><button class="btn" id="sCapOpen" style="flex:none">${icon('folder')} Abrir</button></div>
+        <div class="hint" id="sCapMsg">Deixe em branco pra usar a pasta padrão. Só mude se você trocou o local dos rascunhos no CapCut (Configurações › Local do rascunho).</div></div>
       <div class="section-t" style="margin-top:22px">Atualizações</div>
       <div class="field"><div class="keybox" style="align-items:center"><div class="grow"><b id="upCur">Recap Studio</b><div class="hint" id="upMsg">Verifica se tem versão nova com mais funções.</div></div><button class="btn" id="upBtn" style="flex:none">${icon('refresh')} Verificar atualizações</button></div></div>
       <div class="section-t" style="margin-top:22px">Arquivos</div>
@@ -1121,7 +1058,8 @@ async function openSettings(focusKey) {
     if (!r.available) { $('#upMsg', el).textContent = 'Você já está na versão mais nova.'; return; }
     m.close(); updateDialog(r);
   };
-  $('#sEnc', el).value = s.encoder;
+  api('/api/capcut/status').then(c => { $('#sCap', el).placeholder = c.dir; if (!c.found) $('#sCapMsg', el).innerHTML = `<b style="color:var(--warn,#d97706)">Não achei essa pasta.</b> Abra o CapCut uma vez ou cole aqui o local dos rascunhos.`; }).catch(() => { });
+  $('#sCapOpen', el).onclick = async () => { const c = await api('/api/capcut/status'); D && D.openPath($('#sCap', el).value.trim() || c.dir); };
   $$('.theme', el).forEach(t => t.onclick = () => { applyTheme(t.dataset.t); $$('.theme', el).forEach(x => x.classList.toggle('on', x === t)); });
   const setProv = v => { provider = v; $$('.prov', el).forEach(p => p.classList.toggle('on', p.dataset.v === v)); $('#pGem', el).classList.toggle('hidden', v !== 'gemini'); $('#pOll', el).classList.toggle('hidden', v !== 'ollama'); };
   setProv(provider);
@@ -1140,7 +1078,7 @@ async function openSettings(focusKey) {
   $('#oPull', el).onclick = async () => { m.close(); await setupOllama(); };
   $('#sSave', el).onclick = async () => {
     S.settings = await post('/api/settings', { provider, gemini_key: $('#kKey', el).value.trim(), gemini_model: $('#kModel', el).value.trim() || 'gemini-2.5-flash',
-      ollama_url: $('#oUrl', el).value.trim(), ollama_model: $('#oModel', el).value.trim(), encoder: $('#sEnc', el).value });
+      ollama_url: $('#oUrl', el).value.trim(), ollama_model: $('#oModel', el).value.trim(), capcut_dir: $('#sCap', el).value.trim() });
     m.close(); toast('Configurações salvas.', 'ok');
     if (S.view === 'home') showHome();
   };

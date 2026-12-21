@@ -2,6 +2,7 @@
 import base64
 import io
 import json
+import re
 import urllib.error
 import urllib.request
 
@@ -62,39 +63,141 @@ SCHEMA = {
 }
 
 
+PROMPTS = {
+    "pt": """Você escreve a NARRAÇÃO de um vídeo de RECAP de manhwa/manhua/mangá para o YouTube.
+ESCREVA TUDO EM PORTUGUÊS DO BRASIL. Nunca escreva em inglês. Traduza nomes de lugares e falas.
+Tom: {tone}.
+Você recebe os quadros do capítulo em ordem, cada um marcado como "CENA n".
+Escreva UMA frase curta de narração para cada cena (1 ou 2 frases, 8 a 30 palavras), em terceira pessoa,
+no presente, contando o que acontece para quem assiste entender a história sem ler o quadrinho.
+Não descreva a arte ("neste quadro", "a imagem mostra"): conte a história. Use os nomes dos personagens quando souber.
+Não comece as frases sempre do mesmo jeito. Se a cena não acrescenta nada (logo, créditos, quadro vazio),
+devolva texto vazio para ela.""",
+    "es": """Escribes la NARRACIÓN de un video RECAP de manhwa/manhua/manga para YouTube.
+ESCRIBE TODO EN ESPAÑOL LATINOAMERICANO. Nunca escribas en inglés.
+Tono: {tone}.
+Recibes las viñetas del capítulo en orden, cada una marcada como "CENA n".
+Escribe UNA línea corta de narración por escena (1 o 2 frases, 8 a 30 palabras), en tercera persona y presente,
+contando lo que pasa para que el público entienda la historia sin leer el cómic.
+No describas el dibujo, cuenta la historia. Usa los nombres de los personajes cuando los sepas.
+Si la escena no aporta nada (logo, créditos, vacía), devuelve texto vacío.""",
+    "en": """You write the NARRATION for a manhwa/manhua/manga RECAP video on YouTube.
+Write everything in English.
+Tone: {tone}.
+You receive the chapter's panels in order, each labeled "CENA n" (scene n).
+Write ONE short narration line per scene (1-2 sentences, 8-30 words), third person, present tense,
+telling what happens so a viewer understands the story without reading the comic.
+Do not describe the art, tell the story. Use character names when known.
+If a scene adds nothing (logo, credits, blank), return an empty string for it.""",
+}
+MEMORY_RULE = {
+    "pt": "Mantenha uma MEMÓRIA DA SÉRIE (em português): quem são os personagens, relações, poderes e a trama até agora. Atualize com os eventos deste capítulo e devolva (até ~200 palavras).",
+    "es": "Mantén una MEMORIA DE LA SERIE (en español): personajes, relaciones, poderes y la trama. Actualízala y devuélvela (máx. ~200 palabras).",
+    "en": "Keep a SERIES MEMORY: characters, relationships, powers and the plot so far. Update it and return it (max ~200 words).",
+}
+FINAL = {
+    "pt": 'Responda só com JSON, exatamente assim: {"lines": [{"scene": NÚMERO_DA_CENA, "text": "frase em português"}], "memory": "..."}. Use os números das cenas que recebeu. Lembre: português do Brasil.',
+    "es": 'Responde solo con JSON, así: {"lines": [{"scene": NÚMERO, "text": "frase en español"}], "memory": "..."}. Usa los números de escena recibidos.',
+    "en": 'Return JSON only, exactly: {"lines": [{"scene": NUMBER, "text": "..."}], "memory": "..."}. Use the scene numbers you received.',
+}
+TONES = {
+    "pt": {"natural": "natural e claro, como um amigo contando a história", "dramatico": "dramático e intenso",
+           "epico": "épico e grandioso, momentos de hype", "comedia": "engraçado e sarcástico",
+           "misterio": "misterioso, cheio de suspense", "calmo": "calmo e suave"},
+    "es": {"natural": "natural y claro", "dramatico": "dramático e intenso", "epico": "épico y grandioso",
+           "comedia": "gracioso y sarcástico", "misterio": "misterioso, con suspenso", "calmo": "tranquilo"},
+}
+
+_STOP = {
+    "pt": {" o ", " a ", " que ", " de ", " do ", " da ", " e ", " ele ", " ela ", " não ", " seu ", " sua ", " com ", " para ", " uma ", " um ", " é ", " em ", " os ", " as "},
+    "es": {" el ", " la ", " que ", " de ", " y ", " no ", " su ", " con ", " para ", " una ", " un ", " es ", " en ", " los ", " las ", " del "},
+    "en": {" the ", " and ", " he ", " she ", " his ", " her ", " is ", " of ", " to ", " with ", " as ", " a ", " in ", " was ", " that ", " it "},
+}
+
+
+def lang_score(text: str, lang: str) -> float:
+    t = " " + re.sub(r"[^\w\s]", " ", text.lower()) + " "
+    hits = {k: sum(t.count(w) for w in ws) for k, ws in _STOP.items()}
+    tot = sum(hits.values()) or 1
+    return hits.get(lang, 0) / tot
+
+
+def clean_line(text: str) -> str:
+    t = str(text or "").strip()
+    t = re.sub(r'["\'\u201d\u201c]*\s*[}\]]+[,\]}\s]*$', "", t)  # restos de JSON no fim
+    t = t.strip().strip('"').strip()
+    return re.sub(r"\s+", " ", t)
+
+
 def write_script(provider: str, cfg: dict, scenes: list[tuple[int, Image.Image]], lang: str,
                  style: str, guidance: str, memory: str, previous: str = "",
                  restructure: bool = False) -> dict:
     """Recebe [(numero_da_cena, imagem)] e devolve {"lines": {num: texto}, "memory": str}."""
-    rules = f"""You write narration for a manhwa/manhua/manga RECAP video on YouTube.
-Language of the narration: {LANGS.get(lang, lang)}.
-Tone: {STYLES.get(style, style)}.
-You receive the chapter's panels in order, each labeled "SCENE n".
-Write ONE short narration line per scene (1-2 sentences, usually 8-30 words), in third person, present tense,
-telling what happens so a viewer understands the story without reading the comic.
-Do not describe the art ("in this panel"), tell the story. Use character names when known.
-Avoid repeating the same sentence openings. If a scene adds nothing (logo, credits, blank),
-return an empty string for it.
-{"You may move information between lines so the story flows better, but keep one line per scene." if restructure else ""}
-Keep a SERIES MEMORY: who the characters are, their relationships, powers and the main plot so far.
-Update it with this chapter's events and return it (max ~250 words)."""
+    L = lang if lang in PROMPTS else "en"
+    tone = TONES.get(L, {}).get(style) or STYLES.get(style, style)
+    rules = PROMPTS[L].format(tone=tone)
+    if restructure:
+        rules += {"pt": "\nPode mover informação entre as frases para a história fluir melhor, mas mantenha uma frase por cena.",
+                  "es": "\nPuedes mover información entre líneas para que fluya mejor, una línea por escena.",
+                  "en": "\nYou may move information between lines so it flows better, one line per scene."}[L]
+    rules += "\n" + MEMORY_RULE[L]
     if guidance.strip():
-        rules += f"\nExtra instructions from the creator: {guidance.strip()}"
+        rules += {"pt": "\nInstruções extras do criador: ", "es": "\nInstrucciones extra: ",
+                  "en": "\nExtra instructions: "}[L] + guidance.strip()
     parts: list[dict] = [{"text": rules}]
     if memory.strip():
-        parts.append({"text": f"SERIES MEMORY so far:\n{memory.strip()}"})
+        parts.append({"text": {"pt": "MEMÓRIA DA SÉRIE até agora:\n", "es": "MEMORIA DE LA SERIE:\n",
+                               "en": "SERIES MEMORY so far:\n"}[L] + memory.strip()})
     if previous.strip():
-        parts.append({"text": f"Narration already written just before these scenes:\n{previous.strip()}"})
+        parts.append({"text": {"pt": "Narração escrita logo antes destas cenas:\n", "es": "Narración anterior:\n",
+                               "en": "Narration written just before:\n"}[L] + previous.strip()})
     for num, img in scenes:
-        parts.append({"text": f"SCENE {num}"})
-        parts.append(_img_part(img))
-    parts.append({"text": 'Return JSON only, exactly in this format: {"lines": [{"scene": 1, "text": "..."}], "memory": "..."}'})
-    if provider == "ollama":
-        out = _ollama(cfg, parts)
-    else:
-        out = _gemini(cfg, parts)
-    return {"lines": {int(l["scene"]): str(l.get("text", "")).strip() for l in out.get("lines", [])},
-            "memory": out.get("memory", memory) or memory}
+        parts.append({"text": f"CENA {num}"})
+        parts.append(_img_part(img, 640 if provider == "ollama" else 768))
+    parts.append({"text": FINAL[L]})
+    out = _ollama(cfg, parts, L) if provider == "ollama" else _gemini(cfg, parts)
+    lines: dict[int, str] = {}
+    raw = out.get("lines", [])
+    nums = [n for n, _ in scenes]
+    got = []
+    for l in raw:
+        try:
+            got.append((int(l.get("scene")), clean_line(l.get("text", ""))))
+        except (TypeError, ValueError, AttributeError):
+            continue
+    if got and any(n not in nums for n, _ in got) and len(got) == len(nums):
+        got = [(nums[i], t) for i, (_, t) in enumerate(got)]   # modelo numerou 1..k: usa a ordem
+    for n, t in got:
+        if n in nums:
+            lines[n] = t
+    new_memory = clean_line(out.get("memory", "")) or memory
+    if L != "en":
+        bad = [n for n, t in lines.items() if t and lang_score(t, L) < 0.5]
+        if bad:
+            fixed = translate(provider, cfg, {n: lines[n] for n in bad}, L)
+            lines.update({n: t for n, t in fixed.items() if t})
+        if new_memory and lang_score(new_memory, L) < 0.5:
+            new_memory = translate(provider, cfg, {0: new_memory}, L).get(0) or new_memory
+    return {"lines": lines, "memory": new_memory}
+
+
+def translate(provider: str, cfg: dict, items: dict[int, str], lang: str) -> dict[int, str]:
+    """Traduz as frases que a IA escreveu na língua errada."""
+    target = LANGS.get(lang, lang)
+    prompt = (f"Translate each text to {target}. Keep names. Natural, fluent narration. "
+              'Return JSON only: {"lines": [{"scene": n, "text": "..."}]}\n'
+              + json.dumps([{"scene": n, "text": t} for n, t in items.items()], ensure_ascii=False))
+    try:
+        out = _ollama(cfg, [{"text": prompt}], lang) if provider == "ollama" else _gemini(cfg, [{"text": prompt}])
+        res = {}
+        for l in out.get("lines", []):
+            try:
+                res[int(l["scene"])] = clean_line(l.get("text", ""))
+            except (KeyError, TypeError, ValueError):
+                pass
+        return res
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def _gemini(cfg: dict, parts: list[dict]) -> dict:
@@ -113,7 +216,7 @@ def _gemini(cfg: dict, parts: list[dict]) -> dict:
         raise RuntimeError(f"Resposta inesperada do Gemini: {str(data)[:500]}") from None
 
 
-def _ollama(cfg: dict, parts: list[dict]) -> dict:
+def _ollama(cfg: dict, parts: list[dict], lang: str = "pt") -> dict:
     """Ollama local (modelo com visão, ex.: gemma3:4b ou qwen2.5vl:3b)."""
     url = (cfg.get("ollama_url") or "http://localhost:11434").rstrip("/")
     model = cfg.get("ollama_model") or "gemma3:4b"
@@ -124,8 +227,15 @@ def _ollama(cfg: dict, parts: list[dict]) -> dict:
         else:
             images.append(p["inline_data"]["data"])
             text.append("[image attached]")
-    body = {"model": model, "stream": False, "format": SCHEMA, "options": {"temperature": 0.8, "num_ctx": 6144},
-            "messages": [{"role": "user", "content": "\n".join(text), "images": images}]}
+    system = {"pt": "Você é um roteirista brasileiro. Responda sempre em português do Brasil, em JSON.",
+              "es": "Eres un guionista latino. Responde siempre en español, en JSON.",
+              "en": "You are a script writer. Answer in English, in JSON."}.get(lang, "Answer in JSON.")
+    msg = {"role": "user", "content": "\n".join(text)}
+    if images:
+        msg["images"] = images
+    body = {"model": model, "stream": False, "format": SCHEMA, "keep_alive": "30m",
+            "options": {"temperature": 0.7, "num_ctx": 8192},
+            "messages": [{"role": "system", "content": system}, msg]}
     data = _post(f"{url}/api/chat", body, timeout=1800)
     try:
         return json.loads(data["message"]["content"])

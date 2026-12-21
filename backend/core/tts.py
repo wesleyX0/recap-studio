@@ -35,7 +35,9 @@ def synth(text: str, voice: str, out: Path, rate: int = 0, pitch: int = 0) -> fl
         except Exception:
             if attempt == 2:
                 raise
-    return duration(out)
+    # o Edge TTS grava mp3 a 48 kbit/s constante: a duração sai do tamanho, sem abrir o ffmpeg
+    size = out.stat().st_size
+    return round(size * 8 / 48000, 2) if size > 0 else duration(out)
 
 
 def duration(path: Path) -> float:

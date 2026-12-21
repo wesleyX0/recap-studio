@@ -14,6 +14,7 @@ import threading
 import time
 import traceback
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import uvicorn
@@ -22,9 +23,9 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-from core import panels, render, script_ai, tts
+from core import capcut, panels, render, script_ai, tts
 
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
@@ -45,7 +46,7 @@ IMG_EXT = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".avif")
 DEFAULT_SETTINGS = {
     "provider": "gemini", "gemini_key": "", "gemini_model": "gemini-2.5-flash",
     "ollama_url": "http://localhost:11434", "ollama_model": "gemma3:4b",
-    "encoder": "amd", "batch": 12,
+    "encoder": "amd", "batch": 12, "capcut_dir": "",
 }
 
 DEFAULT_PROJECT = {
@@ -631,20 +632,32 @@ def make_tts(slug: str, body: dict):
                 and (not ids or s["id"] in ids) and (redo or not s.get("audio"))]
         if not todo:
             raise RuntimeError("Todas as cenas com texto já têm narração.")
-        for i, s in enumerate(todo):
-            check_cancel(job)
-            job["message"] = f"Narrando a cena {i + 1} de {len(todo)}..."
+        done = 0
+
+        def one(s):
             f = ad / f"{s['id']}_{uuid.uuid4().hex[:4]}.mp3"
-            dur = tts.synth(s["text"], p["voice"], f, int(p.get("rate", 0)), int(p.get("pitch", 0)))
-            with lock:
-                cur = load(slug)
-                for c in cur["scenes"]:
-                    if c["id"] == s["id"] and c.get("text") == s["text"]:
-                        if c.get("audio"):
-                            (ad / c["audio"]).unlink(missing_ok=True)
-                        c["audio"], c["dur"], c["voice"] = f.name, round(dur, 2), p["voice"]
-                save(slug, cur)
-            job["progress"] = (i + 1) / len(todo)
+            return s, f, tts.synth(s["text"], p["voice"], f, int(p.get("rate", 0)), int(p.get("pitch", 0)))
+
+        # várias cenas ao mesmo tempo: a voz vem da internet, o tempo é quase todo espera
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futs = [pool.submit(one, s) for s in todo]
+            for fut in as_completed(futs):
+                if job.get("cancel"):
+                    for x in futs:
+                        x.cancel()
+                    check_cancel(job)
+                s, f, dur = fut.result()
+                with lock:
+                    cur = load(slug)
+                    for c in cur["scenes"]:
+                        if c["id"] == s["id"] and c.get("text") == s["text"]:
+                            if c.get("audio"):
+                                (ad / c["audio"]).unlink(missing_ok=True)
+                            c["audio"], c["dur"], c["voice"] = f.name, round(dur, 2), p["voice"]
+                    save(slug, cur)
+                done += 1
+                job["message"] = f"Narrando... {done} de {len(todo)} cenas prontas"
+                job["progress"] = done / len(todo)
         return {"done": len(todo)}
     return {"job": start_job(work)}
 
@@ -771,6 +784,62 @@ def do_render(slug: str, body: dict):
             render.concat(segs, out, music, float(ex.get("music_vol", 0.12)))
             res = {"file": str(out), "folder": str(outd), "kind": "mp4",
                    "url": f"/files/{slug}/saida/{out.name}?v={int(time.time())}"}
+        with lock:
+            cur = load(slug)
+            cur["last_export"] = {"at": time.time(), **res}
+            save(slug, cur)
+        return res
+    return {"job": start_job(work)}
+
+
+# ---------------------------------------------------------------- CapCut
+
+def capcut_dir(cfg: dict) -> str:
+    return (cfg.get("capcut_dir") or "").strip() or capcut.default_drafts_dir()
+
+
+@app.get("/api/capcut/status")
+def capcut_status():
+    d = capcut_dir(load_settings())
+    return {"dir": d, "found": Path(d).is_dir(), "running": capcut.capcut_running()}
+
+
+@app.post("/api/projects/{slug}/capcut")
+def export_capcut(slug: str, body: dict):
+    if body.get("export"):
+        update_project(slug, {"export": body["export"]})
+
+    def work(job):
+        cfg = load_settings()
+        p = load(slug)
+        ex = p["export"]
+        W, H = render.out_size(ex["aspect"], int(ex["height"]))
+        rows = [s for s in p["scenes"] if not s.get("skip")]
+        if not rows:
+            raise RuntimeError("Nenhuma cena pra exportar.")
+        sd = pdir(slug) / "scenes"
+        items = []
+        for i, s in enumerate(rows):
+            check_cancel(job)
+            img = sd / f"{s['id']}.jpg"
+            if not img.exists():
+                write_crop(slug, s)
+            items.append({"image": str(img), "dur": s.get("dur") or ex["silent_dur"],
+                          "audio": str(pdir(slug) / "audio" / s["audio"]) if s.get("audio") else None,
+                          "effect": s.get("effect") or "none", "text": s.get("text", "")})
+        job["message"] = "Montando o projeto no CapCut..."
+
+        def prog(x):
+            job["progress"] = x * 0.95
+        name = (body.get("name") or p["name"]).strip()
+        res = capcut.export_draft(drafts_dir=capcut_dir(cfg), name=name, items=items, W=W, H=H,
+                                  fps=int(ex.get("fps", 30)), gap=float(ex.get("gap", 0.25)),
+                                  captions=bool(ex.get("captions")), caption_pos=ex.get("caption_pos", "bottom"),
+                                  background=ex.get("background", "blur"),
+                                  blur={0: 0.0625, 1: 0.375, 2: 0.75}.get(min(2, int(ex.get("blur", 40)) // 30), 0.375),
+                                  music=ex.get("music") or None, music_vol=float(ex.get("music_vol", 0.12)),
+                                  progress=prog)
+        res["kind"] = "capcut"
         with lock:
             cur = load(slug)
             cur["last_export"] = {"at": time.time(), **res}

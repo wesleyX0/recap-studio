@@ -1,10 +1,11 @@
 {
-  "version": "2.1.0",
+  "version": "2.2.0",
   "notes": [
-    "Visual escuro por padrão",
-    "Aba Aparência com 9 temas de cores",
-    "Opção de usar o Ollama sem chave do Gemini",
-    "Atualizações pelo próprio app"
+    "Exportar direto para dentro do CapCut: o projeto aparece pronto na tela inicial, com imagens animadas, narração, legendas e música",
+    "Saiu a prévia e o MP4",
+    "Roteiro em português corrigido: o app confere o idioma e traduz o que vier errado",
+    "Narração até 6x mais rápida",
+    "Painel da cena com imagem grande e botões anterior/próxima; cortes numa aba separada"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -14,12 +15,27 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "0989d5fd8c702a0e535a5e30a5cb13746c16ea197bf9ece515bab32f8182f10b"
+      "sha256": "acc91a682a5a7adaf1100942d6c010f91a7479cdcfaf488874c084eabe84705b"
     },
     {
       "path": "backend/core/__init__.py",
       "url": "../backend/core/__init__.py",
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "backend/core/assets/capcut_content.json",
+      "url": "../backend/core/assets/capcut_content.json",
+      "sha256": "27c747488522fb6f2d9f2f221b681ce4af160aaafb335c3c4f0156f9274f6f22"
+    },
+    {
+      "path": "backend/core/assets/capcut_meta.json",
+      "url": "../backend/core/assets/capcut_meta.json",
+      "sha256": "cdf116f39b9eb37b0c79f71f03be3683e2940b1f9502592947f2dd1b87874d79"
+    },
+    {
+      "path": "backend/core/capcut.py",
+      "url": "../backend/core/capcut.py",
+      "sha256": "d4f0735df01cc0987b899db32af0cbb4b579705e7601d57fff8938aba6db0031"
     },
     {
       "path": "backend/core/ff.py",
@@ -39,22 +55,22 @@
     {
       "path": "backend/core/script_ai.py",
       "url": "../backend/core/script_ai.py",
-      "sha256": "6b564e98e68e89b3783e4e1c1e8c190db58db4883f14b76d5cc8e3feb0a7a99b"
+      "sha256": "04631127d743f131dd70e27d9ff0eaa5603446961e1e689c8708939456c3b073"
     },
     {
       "path": "backend/core/tts.py",
       "url": "../backend/core/tts.py",
-      "sha256": "8a7b7c4ee31d9f4764e991152dace35ffc00d2c0305a05a2124b140eed51d8ac"
+      "sha256": "d013a159cc0547858b62270720413a0c5b4d34b0358234fe0f9d29d548a40c55"
     },
     {
       "path": "backend/static/app.css",
       "url": "../backend/static/app.css",
-      "sha256": "7c149ce5d63cc9f70dc95a990f91d0f5614cf4f177de2e7dec5475ee8a9a84a9"
+      "sha256": "e8d6a62cc19b6751d14888b967072b24bf3bdb29ed2a03d9d998d0b4c79797a4"
     },
     {
       "path": "backend/static/app.js",
       "url": "../backend/static/app.js",
-      "sha256": "7a4b7f7f93cd5ba22968d7a145ca50b9b961588c875d686e978583c9bfa51f61"
+      "sha256": "8d26816e27597854db1ba069ae459a615455b072288fbd9fe6389a37a077d42b"
     },
     {
       "path": "backend/static/icon.png",
@@ -84,7 +100,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "1fd45583d2ffece9578f632c774a003f73c2547d1adda08f1e18f62028e899b8"
+      "sha256": "51c4dc331e9f834f6c069b130fdb704293beeb43f8acdd29fb6f3aae346f49b3"
     },
     {
       "path": "app/preload.js",
