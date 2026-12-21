@@ -1058,30 +1058,41 @@ async function youtubeDialog() {
   const renderThumbSide = () => {
     const t = pr.thumbs[ti];
     const sceneUrl = id => `/files/${P.slug}/scenes/${id}_t.jpg`;
+    const slots = { versus: ['Esquerda', 'Direita'], dupla: ['Esquerda', 'Direita'], trio: ['Meio', 'Esquerda', 'Direita'] }[t.style] || ['Cena'];
+    if (pickFor >= slots.length) pickFor = 0;
+    const fieldsFor = t => t.style === 'versus'
+      ? `<div class="row2" style="margin-top:14px"><div class="field"><label>Texto da esquerda <span class="faint" style="font-weight:500">(amarelo)</span></label><input class="input" id="ytL" value="${esc((t.pair || [])[0] || '')}" maxlength="18"></div>
+         <div class="field"><label>Texto da direita <span class="faint" style="font-weight:500">(vermelho)</span></label><input class="input" id="ytR" value="${esc((t.pair || [])[1] || '')}" maxlength="18"></div></div>`
+      : t.style === 'heroi'
+      ? `<div class="row2" style="margin-top:14px"><div class="field"><label>Texto com a seta</label><input class="input" id="ytText" value="${esc(t.text)}" maxlength="28"></div>
+         <div class="field"><label>Selo <span class="faint" style="font-weight:500">(opcional, ex.: PARTE 2)</span></label><input class="input" id="ytTag" value="${esc(t.tag || '')}" maxlength="16"></div></div>`
+      : `<div class="row2" style="margin-top:14px"><div class="field"><label>Texto da thumbnail</label><input class="input" id="ytText" value="${esc(t.text)}" maxlength="60"></div>
+         <div class="field"><label>Palavra em destaque</label><input class="input" id="ytHl" value="${esc(t.hl)}" maxlength="20"></div></div>`;
     const pool = [...new Set([...(pr.ranked || []), ...P.scenes.filter(s => !s.skip).map(s => s.id)])].filter(id => P.scenes.some(s => s.id === id));
     $('#ytLeft', m.el).innerHTML = `
       <div class="yt-big" id="ytBig"><img src="${t.url}" alt=""></div>
       <div class="yt-vars">${pr.thumbs.map((x, i) => `<button class="yt-var ${i === ti ? 'on' : ''}" data-i="${i}"><img src="${x.url}" alt=""><span>${i === pr.thumb ? icon('check', 'sm') + ' Escolhida' : 'Opção ' + (i + 1)}</span></button>`).join('')}</div>
-      <div class="row2" style="margin-top:14px">
-        <div class="field"><label>Texto da thumbnail</label><input class="input" id="ytText" value="${esc(t.text)}" maxlength="60"></div>
-        <div class="field"><label>Palavra colorida</label><input class="input" id="ytHl" value="${esc(t.hl)}" maxlength="20"></div></div>
-      <div class="row2">
-        <div class="field"><label>Estilo</label><div class="seg" id="ytStyle">${Object.entries(data.styles).map(([k, v]) => `<button data-v="${k}" class="${t.style === k ? 'on' : ''}">${esc(v)}</button>`).join('')}</div></div>
-        <div class="field"><label>Cor de destaque</label><div class="yt-colors">${data.colors.map(c => `<button class="yt-col ${t.color === c ? 'on' : ''}" data-v="${c}" title="${c}" style="background:${COLOR_HEX[c] || '#fff'}"></button>`).join('')}</div></div></div>
+      ${fieldsFor(t)}
+      <div class="field"><label>Estilo</label><div class="seg" id="ytStyle">${Object.entries(data.styles).map(([k, v]) => `<button data-v="${k}" class="${t.style === k ? 'on' : ''}">${esc(v)}</button>`).join('')}</div></div>
+      <div class="field"><label>Cor de destaque</label><div class="yt-colors">${data.colors.map(c => `<button class="yt-col ${t.color === c ? 'on' : ''}" data-v="${c}" title="${c}" style="background:${COLOR_HEX[c] || '#fff'}"></button>`).join('')}</div></div>
       <div class="field"><label style="display:flex;gap:8px;align-items:center">Cena da thumbnail
-        ${t.style === 'dupla' ? `<span class="seg" id="ytPickFor" style="width:auto;margin-left:auto"><button data-v="0" class="${pickFor === 0 ? 'on' : ''}">Esquerda</button><button data-v="1" class="${pickFor === 1 ? 'on' : ''}">Direita</button></span>` : '<span class="faint" style="font-weight:500">as mais chamativas primeiro</span>'}</label>
-        <div class="yt-scenes">${pool.map(id => `<button class="yt-sc ${t.scenes[t.style === 'dupla' ? pickFor : 0] === id ? 'on' : ''} ${t.scenes.includes(id) ? 'used' : ''}" data-id="${id}"><img loading="lazy" src="${sceneUrl(id)}" alt=""></button>`).join('')}</div></div>`;
-    $$('.yt-var', m.el).forEach(b => b.onclick = () => { ti = +b.dataset.i; pr.thumb = ti; renderThumbSide(); saveField({ thumb: ti }).then(renderThumbSide); });
-    $('#ytText', m.el).onchange = e => rerender({ text: e.target.value.toUpperCase() });
-    $('#ytHl', m.el).onchange = e => rerender({ hl: e.target.value.toUpperCase() });
-    $$('#ytStyle button', m.el).forEach(b => b.onclick = () => rerender({ style: b.dataset.v }));
+        ${slots.length > 1 ? `<span class="seg" id="ytPickFor" style="width:auto;margin-left:auto">${slots.map((n, k) => `<button data-v="${k}" class="${pickFor === k ? 'on' : ''}">${n}</button>`).join('')}</span>` : '<span class="faint" style="font-weight:500">as mais chamativas primeiro</span>'}</label>
+        <div class="yt-scenes">${pool.map(id => `<button class="yt-sc ${t.scenes[pickFor] === id ? 'on' : ''} ${t.scenes.includes(id) ? 'used' : ''}" data-id="${id}"><img loading="lazy" src="${sceneUrl(id)}" alt=""></button>`).join('')}</div></div>`;
+    $$('.yt-var', m.el).forEach(b => b.onclick = () => { ti = +b.dataset.i; pickFor = 0; pr.thumb = ti; renderThumbSide(); saveField({ thumb: ti }).then(renderThumbSide); });
+    const on = (sel, fn) => { const e = $(sel, m.el); if (e) e.onchange = fn; };
+    on('#ytText', e => rerender({ text: t.style === 'versus' ? t.text : e.target.value }));
+    on('#ytHl', e => rerender({ hl: e.target.value.toUpperCase() }));
+    on('#ytTag', e => rerender({ tag: e.target.value }));
+    on('#ytL', e => rerender({ pair: [e.target.value, (t.pair || [])[1] || ''] }));
+    on('#ytR', e => rerender({ pair: [(t.pair || [])[0] || '', e.target.value] }));
+    $$('#ytStyle button', m.el).forEach(b => b.onclick = () => { pickFor = 0; rerender({ style: b.dataset.v }); });
     $$('.yt-col', m.el).forEach(b => b.onclick = () => rerender({ color: b.dataset.v }));
     $$('#ytPickFor button', m.el).forEach(b => b.onclick = () => { pickFor = +b.dataset.v; renderThumbSide(); });
     $$('.yt-sc', m.el).forEach(b => b.onclick = () => {
-      const sc = [...t.scenes]; const k = t.style === 'dupla' ? pickFor : 0;
-      while (sc.length < k) sc.push(b.dataset.id);
-      sc[k] = b.dataset.id;
-      rerender({ scenes: sc.slice(0, 2) });
+      const sc = [...t.scenes];
+      while (sc.length < pickFor) sc.push(b.dataset.id);
+      sc[pickFor] = b.dataset.id;
+      rerender({ scenes: sc.slice(0, 3) });
     });
   };
 

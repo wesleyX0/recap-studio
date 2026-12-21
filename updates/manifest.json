@@ -1,9 +1,8 @@
 {
-  "version": "2.6.1",
+  "version": "2.7.0",
   "notes": [
-    "Corrige a leitura e o roteiro com o Gemini: o app agora se adapta sozinho ao modelo novo do Google",
-    "Quando a cota grátis do dia acaba num modelo, o app troca sozinho para outro modelo da sua chave",
-    "Gasta bem menos pedidos por capítulo, pra cota grátis render mais"
+    "Thumbnails novas no estilo dos canais grandes: Versus (Rank F x Rank SSS), Trio com cortes inclinados e Herói com seta",
+    "Cor forte, brilho, texto inclinado amarelo e vermelho com contorno, e selo tipo PARTE 2"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -13,7 +12,7 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "e91acd6ec46c94ccf0f40c21c3a2aca614e8fd47fe8273d37d5aa5556fd0457a"
+      "sha256": "b101a32be8ed69b929591fe06f343aa18b42ebe78bf4aad9a21c19e6011e53f5"
     },
     {
       "path": "backend/core/__init__.py",
@@ -58,7 +57,7 @@
     {
       "path": "backend/core/promo.py",
       "url": "../backend/core/promo.py",
-      "sha256": "09d6525e80f581495763af330d5d02860b53e2f7267a35bf383822dc11fa10c1"
+      "sha256": "bfbdb53f3da1c140b25abd0df7ebf6b5d1ad4e987a695354b4a3663d2a32c393"
     },
     {
       "path": "backend/core/render.py",
@@ -83,7 +82,7 @@
     {
       "path": "backend/static/app.js",
       "url": "../backend/static/app.js",
-      "sha256": "aa0b8fa7ce9963c8eb88c181be20032412fa6cfe33c00ec1284eea0abd0e7754"
+      "sha256": "4546511c6fce61201f4c1f34021b58a2e7c6513d8cb0d1a4c4623fcbbae3ac5f"
     },
     {
       "path": "backend/static/icon.png",
@@ -113,7 +112,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "a0b79bf20313dbc90cabf05c64c6960305f53f275cd3ec47683c19bc0048a079"
+      "sha256": "ed0a33d0e624cde19868772d6eea1094a7c1bef32e631bbc50cc46d4eaa43211"
     },
     {
       "path": "app/preload.js",

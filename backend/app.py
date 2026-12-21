@@ -25,7 +25,7 @@ from PIL import Image
 
 from core import capcut, panels, promo, render, script_ai, tts
 
-VERSION = "2.6.1"
+VERSION = "2.7.0"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
@@ -1035,7 +1035,7 @@ def get_srt(slug: str):
 
 # ---------------------------------------------------------------- YouTube: thumbnail, título, descrição
 
-THUMB_PRESETS = [("impacto", "amarelo"), ("dupla", "vermelho"), ("close", "ciano")]
+THUMB_PRESETS = [("versus", "amarelo"), ("trio", "ciano"), ("heroi", "roxo")]
 
 
 def promo_dir(slug: str) -> Path:
@@ -1073,8 +1073,9 @@ def promo_view(slug: str, pr: dict | None) -> dict | None:
 def render_promo_thumb(slug: str, p: dict, pr: dict, i: int) -> None:
     t = pr["thumbs"][i]
     by_id = {s["id"]: s for s in p["scenes"]}
-    imgs = [scene_img(slug, by_id[x]) for x in t.get("scenes", []) if x in by_id][:2]
-    im = promo.render_thumb(imgs, t.get("text", ""), t.get("hl", ""), t.get("style", "impacto"), t.get("color", "amarelo"))
+    imgs = [scene_img(slug, by_id[x]) for x in t.get("scenes", []) if x in by_id][:3]
+    im = promo.render_thumb(imgs, t.get("text", ""), t.get("hl", ""), t.get("style", "impacto"), t.get("color", "amarelo"),
+                            t.get("pair"), t.get("tag", ""))
     im.save(promo_dir(slug) / f"thumb_{i}.jpg", quality=92)
     t["v"] = int(time.time() * 1000)
 
@@ -1156,10 +1157,14 @@ def make_promo(slug: str, body: dict):
         ranked = rank_scenes(slug, p, pkg["scenes"])
         texts = pkg["thumb_texts"]
         thumbs = []
-        for i, (style, color) in enumerate(THUMB_PRESETS):
-            sc = ranked[i:i + 1] + ranked[(i + 3) % max(1, len(ranked)):(i + 3) % max(1, len(ranked)) + 1] if ranked else []
-            thumbs.append({"scenes": sc, "text": texts[i % len(texts)], "hl": pkg["highlight"][i % len(texts)],
-                           "style": style, "color": color})
+        r = ranked or []
+        def pick(*idx):
+            return [r[k % len(r)] for k in idx] if r else []
+        thumbs = [
+            {"style": "versus", "color": "amarelo", "scenes": pick(3, 0), "pair": pkg["versus"], "text": texts[0], "hl": pkg["highlight"][0], "tag": ""},
+            {"style": "trio", "color": "ciano", "scenes": pick(1, 4, 5), "pair": pkg["versus"], "text": texts[0], "hl": pkg["highlight"][0], "tag": ""},
+            {"style": "heroi", "color": "roxo", "scenes": pick(2), "pair": pkg["versus"], "text": pkg["label"], "hl": "", "tag": ""},
+        ]
         pr = {**pkg, "thumbs": thumbs, "title": 0, "thumb": 0, "ranked": ranked[:24], "created": time.time()}
         for i in range(len(thumbs)):
             check_cancel(job)
@@ -1190,7 +1195,7 @@ def edit_promo_thumb(slug: str, body: dict):
     if not 0 <= i < len(pr["thumbs"]):
         raise HTTPException(400, "Thumbnail inválida")
     t = pr["thumbs"][i]
-    for k in ("scenes", "text", "hl", "style", "color"):
+    for k in ("scenes", "text", "hl", "style", "color", "pair", "tag"):
         if k in body:
             t[k] = body[k]
     if t.get("style") not in promo.STYLES:
