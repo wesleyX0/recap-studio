@@ -1039,7 +1039,8 @@ async function youtubeDialog() {
       <div class="field" style="width:min(560px,100%);margin-top:8px"><label>Instruções extras <span class="faint" style="font-weight:500">(opcional)</span></label>
         <textarea class="textarea" id="ytExtra" rows="3" placeholder="Ex.: o nome do protagonista é Sung Jin-Woo; foque no momento em que ele derrota o chefe; nome do canal: Manhwa Brasil."></textarea></div>
       <div class="field" style="width:min(560px,100%)"><label>Nome do manhwa <span class="faint" style="font-weight:500">(pra buscar capas e artes oficiais na internet)</span></label>
-        <input class="input" id="ytQuery" value="${esc(P.series || '')}" placeholder="Ex.: Solo Leveling"></div>
+        <input class="input" id="ytQuery" value="${esc(P.series || '')}" placeholder="Ex.: Solo Leveling">
+        <div class="hint">Com o nome certo (de preferência em inglês), a thumbnail usa as artes oficiais e fica muito melhor. Sem o nome, ela usa os quadros do capítulo.</div></div>
     </div>`;
     foot.innerHTML = `<div class="grow"></div><button class="btn" data-close>Fechar</button><button class="btn primary" id="ytGo">${icon('sparkles')} Criar com IA</button>`;
     $('[data-close]', foot).onclick = m.close;

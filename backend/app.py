@@ -25,7 +25,7 @@ from PIL import Image
 
 from core import capcut, panels, promo, render, script_ai, tts, webart
 
-VERSION = "2.8.1"
+VERSION = "2.8.2"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
@@ -1188,6 +1188,19 @@ def make_promo(slug: str, body: dict):
         job["message"] = "Montando as thumbnails..."
         job["progress"] = 0.85
         ranked = rank_scenes(slug, p, pkg["scenes"])
+        # a IA de visão escolhe entre as candidatas (evita quadro só de texto, balão, tela de sistema)
+        try:
+            job["message"] = "Escolhendo as melhores cenas pra thumbnail..."
+            by_id = {s["id"]: s for s in p["scenes"]}
+            cand = [(sid, Image.open(pdir(slug) / "scenes" / f"{sid}_t.jpg") if (pdir(slug) / "scenes" / f"{sid}_t.jpg").exists() else scene_img(slug, by_id[sid]))
+                    for sid in ranked[:30] if sid in by_id]
+            best = promo.pick_scenes_ai(provider, cfg, cand, stop) if cand else []
+            if best:
+                ranked = best + [x for x in ranked if x not in best]
+        except script_ai.Cancelled:
+            raise JobCancelled() from None
+        except Exception as e:  # noqa: BLE001
+            log_error("escolher cenas da thumbnail", e)
         texts = pkg["thumb_texts"]
         # artes prontas do manhwa (capas e banners oficiais): ficam bem melhores que os quadros
         web = []

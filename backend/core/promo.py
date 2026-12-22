@@ -523,3 +523,30 @@ def render_thumb(images: list[Image.Image], text: str, highlight: str = "", styl
         if text:
             _draw_text(canvas, text, highlight, col, (40, 40, pos[0] - 40, H - 40), "left", 4)
     return canvas.convert("RGB")
+
+
+PICK_PROMPT = """These are panels from a manhwa chapter, each labeled "IMG n".
+Pick the panels that would make the BEST YouTube thumbnail for a recap video: a character's face or upper body in close-up,
+an epic action moment, a monster or villain, a strong emotion, a power aura. The art must be clear and impressive.
+NEVER pick panels that are mostly text: speech balloons, narration boxes, big sound-effect lettering, system windows
+or game-status screens. Never pick blurry, dark, empty or background-only panels.
+Return JSON only: {"best": [n, n, n, n, n, n]} with up to 6 numbers, best first. If none is good, return {"best": []}."""
+
+
+def pick_scenes_ai(provider: str, cfg: dict, items: list[tuple[str, Image.Image]], stop=None) -> list[str]:
+    """A IA de visão olha as cenas candidatas e escolhe as que dão uma boa thumbnail (sem quadro de texto)."""
+    parts = [{"text": PICK_PROMPT}]
+    for i, (_, im) in enumerate(items, 1):
+        parts.append({"text": f"IMG {i}"})
+        parts.append(script_ai._img_part(im, 384))
+    out = script_ai._ollama(cfg, parts, "en", stop) if provider == "ollama" else script_ai._gemini(cfg, parts, stop, temperature=0.2, images=True)
+    best = out.get("best") if isinstance(out, dict) else out
+    res = []
+    for x in best or []:
+        try:
+            n = script_ai._num(x)
+        except ValueError:
+            continue
+        if 1 <= n <= len(items) and items[n - 1][0] not in res:
+            res.append(items[n - 1][0])
+    return res
