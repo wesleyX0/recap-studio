@@ -529,3 +529,11 @@ td.c-img img { width: 76px; height: 96px; }
 .yt-title .btn { grid-row: 1; grid-column: 3; }
 .yt-radio { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--line-3); margin-top: 2px; }
 .yt-title.on .yt-radio { border: 5px solid var(--accent); }
+.yt-sc.web { position: relative; }
+.yt-sc.web::after { content: 'arte'; position: absolute; left: 4px; top: 4px; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 99px; background: var(--accent); color: #fff; }
+.yt-web { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin-top: 8px; }
+.yt-wr { position: relative; border: 2px solid transparent; border-radius: 9px; overflow: hidden; padding: 0; background: var(--soft); cursor: pointer; aspect-ratio: 3 / 4; }
+.yt-wr img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.yt-wr span { position: absolute; left: 4px; bottom: 4px; font-size: 10px; font-weight: 650; padding: 1px 6px; border-radius: 99px; background: #000b; color: #fff; }
+.yt-wr:hover { border-color: var(--accent); }
+.yt-wr.busy { opacity: .5; pointer-events: none; }

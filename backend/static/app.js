@@ -1018,11 +1018,12 @@ async function youtubeDialog() {
   const generate = async () => {
     if (st.provider === 'gemini' && !st.has_key) { m.close(); openSettings(true); return; }
     const extra = $('#ytExtra', m.el) ? $('#ytExtra', m.el).value : '';
+    const query = $('#ytQuery', m.el) ? $('#ytQuery', m.el).value.trim() : (pr && pr.query) || '';
     body.innerHTML = `<div class="yt-empty"><div class="spin"></div><b id="ytMsg">Começando...</b><div class="bar" style="width:320px"><i id="ytBar" style="width:0%"></i></div></div>`;
     foot.innerHTML = '';
     const onJob = () => { if (!S.job) return; const a = $('#ytMsg', m.el), b = $('#ytBar', m.el); a && (a.textContent = S.job.message); b && (b.style.width = Math.round(S.job.progress * 100) + '%'); };
     document.addEventListener('jobchange', onJob);
-    const r = await runJob(`/api/projects/${P.slug}/promo`, { extra }, { label: 'Criando o pacote do YouTube...' });
+    const r = await runJob(`/api/projects/${P.slug}/promo`, { extra, query }, { label: 'Criando o pacote do YouTube...' });
     document.removeEventListener('jobchange', onJob);
     data = await api(`/api/projects/${P.slug}/promo`); pr = data.promo; ti = pr ? (pr.thumb || 0) : 0;
     if (!r && !pr) { renderEmpty(); return; }
@@ -1037,6 +1038,8 @@ async function youtubeDialog() {
       <p class="hint" style="max-width:520px;text-align:center">A IA lê o capítulo, acha o momento mais chamativo e cria 3 thumbnails, 5 títulos, a descrição e as hashtags, tudo em volta da mesma ideia.</p>
       <div class="field" style="width:min(560px,100%);margin-top:8px"><label>Instruções extras <span class="faint" style="font-weight:500">(opcional)</span></label>
         <textarea class="textarea" id="ytExtra" rows="3" placeholder="Ex.: o nome do protagonista é Sung Jin-Woo; foque no momento em que ele derrota o chefe; nome do canal: Manhwa Brasil."></textarea></div>
+      <div class="field" style="width:min(560px,100%)"><label>Nome do manhwa <span class="faint" style="font-weight:500">(pra buscar capas e artes oficiais na internet)</span></label>
+        <input class="input" id="ytQuery" value="${esc(P.series || '')}" placeholder="Ex.: Solo Leveling"></div>
     </div>`;
     foot.innerHTML = `<div class="grow"></div><button class="btn" data-close>Fechar</button><button class="btn primary" id="ytGo">${icon('sparkles')} Criar com IA</button>`;
     $('[data-close]', foot).onclick = m.close;
@@ -1057,7 +1060,7 @@ async function youtubeDialog() {
 
   const renderThumbSide = () => {
     const t = pr.thumbs[ti];
-    const sceneUrl = id => `/files/${P.slug}/scenes/${id}_t.jpg`;
+    const sceneUrl = id => id.startsWith('web_') ? `/files/${P.slug}/youtube/web/${id}_t.jpg` : `/files/${P.slug}/scenes/${id}_t.jpg`;
     const slots = { versus: ['Esquerda', 'Direita'], dupla: ['Esquerda', 'Direita'], trio: ['Meio', 'Esquerda', 'Direita'] }[t.style] || ['Cena'];
     if (pickFor >= slots.length) pickFor = 0;
     const fieldsFor = t => t.style === 'versus'
@@ -1068,7 +1071,7 @@ async function youtubeDialog() {
          <div class="field"><label>Selo <span class="faint" style="font-weight:500">(opcional, ex.: PARTE 2)</span></label><input class="input" id="ytTag" value="${esc(t.tag || '')}" maxlength="16"></div></div>`
       : `<div class="row2" style="margin-top:14px"><div class="field"><label>Texto da thumbnail</label><input class="input" id="ytText" value="${esc(t.text)}" maxlength="60"></div>
          <div class="field"><label>Palavra em destaque</label><input class="input" id="ytHl" value="${esc(t.hl)}" maxlength="20"></div></div>`;
-    const pool = [...new Set([...(pr.ranked || []), ...P.scenes.filter(s => !s.skip).map(s => s.id)])].filter(id => P.scenes.some(s => s.id === id));
+    const pool = [...new Set([...(pr.web || []), ...(pr.ranked || []), ...P.scenes.filter(s => !s.skip).map(s => s.id)])].filter(id => id.startsWith('web_') || P.scenes.some(s => s.id === id));
     $('#ytLeft', m.el).innerHTML = `
       <div class="yt-big" id="ytBig"><img src="${t.url}" alt=""></div>
       <div class="yt-vars">${pr.thumbs.map((x, i) => `<button class="yt-var ${i === ti ? 'on' : ''}" data-i="${i}"><img src="${x.url}" alt=""><span>${i === pr.thumb ? icon('check', 'sm') + ' Escolhida' : 'Opção ' + (i + 1)}</span></button>`).join('')}</div>
@@ -1077,7 +1080,10 @@ async function youtubeDialog() {
       <div class="field"><label>Cor de destaque</label><div class="yt-colors">${data.colors.map(c => `<button class="yt-col ${t.color === c ? 'on' : ''}" data-v="${c}" title="${c}" style="background:${COLOR_HEX[c] || '#fff'}"></button>`).join('')}</div></div>
       <div class="field"><label style="display:flex;gap:8px;align-items:center">Cena da thumbnail
         ${slots.length > 1 ? `<span class="seg" id="ytPickFor" style="width:auto;margin-left:auto">${slots.map((n, k) => `<button data-v="${k}" class="${pickFor === k ? 'on' : ''}">${n}</button>`).join('')}</span>` : '<span class="faint" style="font-weight:500">as mais chamativas primeiro</span>'}</label>
-        <div class="yt-scenes">${pool.map(id => `<button class="yt-sc ${t.scenes[pickFor] === id ? 'on' : ''} ${t.scenes.includes(id) ? 'used' : ''}" data-id="${id}"><img loading="lazy" src="${sceneUrl(id)}" alt=""></button>`).join('')}</div></div>`;
+        <div class="yt-scenes">${pool.map(id => `<button class="yt-sc ${t.scenes[pickFor] === id ? 'on' : ''} ${t.scenes.includes(id) ? 'used' : ''} ${id.startsWith('web_') ? 'web' : ''}" data-id="${id}"><img loading="lazy" src="${sceneUrl(id)}" alt=""></button>`).join('')}</div></div>
+      <div class="field"><label>Artes prontas da internet <span class="faint" style="font-weight:500">(capas e artes oficiais do manhwa)</span></label>
+        <div class="keybox"><input class="input" id="ytQ" value="${esc(pr.query || P.series || '')}" placeholder="Nome do manhwa, ex.: Solo Leveling"><button class="btn" id="ytQGo" style="flex:none">${icon('search')} Buscar</button></div>
+        <div class="yt-web" id="ytWeb"></div></div>`;
     $$('.yt-var', m.el).forEach(b => b.onclick = () => { ti = +b.dataset.i; pickFor = 0; pr.thumb = ti; renderThumbSide(); saveField({ thumb: ti }).then(renderThumbSide); });
     const on = (sel, fn) => { const e = $(sel, m.el); if (e) e.onchange = fn; };
     on('#ytText', e => rerender({ text: t.style === 'versus' ? t.text : e.target.value }));
@@ -1088,6 +1094,25 @@ async function youtubeDialog() {
     $$('#ytStyle button', m.el).forEach(b => b.onclick = () => { pickFor = 0; rerender({ style: b.dataset.v }); });
     $$('.yt-col', m.el).forEach(b => b.onclick = () => rerender({ color: b.dataset.v }));
     $$('#ytPickFor button', m.el).forEach(b => b.onclick = () => { pickFor = +b.dataset.v; renderThumbSide(); });
+    const searchWeb = async () => {
+      const q = $('#ytQ', m.el).value.trim(); if (!q) return;
+      const box = $('#ytWeb', m.el); box.innerHTML = '<div class="hint" style="display:flex;gap:8px;align-items:center"><div class="spin"></div> Buscando...</div>';
+      try {
+        const r = await api(`/api/projects/${P.slug}/promo/web?q=${encodeURIComponent(q)}`);
+        box.innerHTML = r.results.map(x => `<button class="yt-wr" data-url="${esc(x.url)}" title="${esc(x.title + ' · ' + x.kind + ' · ' + x.source)}"><img loading="lazy" src="/api/webthumb?u=${encodeURIComponent(x.thumb)}" alt=""><span>${esc(x.kind)}</span></button>`).join('');
+        $$('.yt-wr', box).forEach(b => b.onclick = async () => {
+          b.classList.add('busy');
+          try {
+            const res = await post(`/api/projects/${P.slug}/promo/web`, { url: b.dataset.url, q });
+            pr = res.promo;
+            const sc = [...pr.thumbs[ti].scenes]; while (sc.length < pickFor) sc.push(res.id); sc[pickFor] = res.id;
+            rerender({ scenes: sc.slice(0, 3) });
+          } catch (e) { toast(e.message, 'bad'); b.classList.remove('busy'); }
+        });
+      } catch (e) { box.innerHTML = `<div class="hint">${esc(e.message)}</div>`; }
+    };
+    $('#ytQGo', m.el).onclick = searchWeb;
+    $('#ytQ', m.el).onkeydown = e => { if (e.key === 'Enter') searchWeb(); };
     $$('.yt-sc', m.el).forEach(b => b.onclick = () => {
       const sc = [...t.scenes];
       while (sc.length < pickFor) sc.push(b.dataset.id);

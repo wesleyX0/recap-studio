@@ -23,9 +23,9 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-from core import capcut, panels, promo, render, script_ai, tts
+from core import capcut, panels, promo, render, script_ai, tts, webart
 
-VERSION = "2.7.1"
+VERSION = "2.8.0"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
@@ -1070,10 +1070,27 @@ def promo_view(slug: str, pr: dict | None) -> dict | None:
     return pr
 
 
+def web_dir(slug: str) -> Path:
+    return promo_dir(slug) / "web"
+
+
+def promo_img(slug: str, by_id: dict, x: str):
+    """Imagem de uma cena do capítulo ou de uma arte baixada da internet (web_...)."""
+    if x.startswith("web_"):
+        f = web_dir(slug) / f"{x}.jpg"
+        if not f.exists():
+            return None
+        im = Image.open(f).convert("RGB")
+        if im.height > im.width * 1.2:      # capa em pé: tira a faixa de baixo, onde fica o logo/título
+            im = im.crop((0, int(im.height * 0.03), im.width, int(im.height * 0.74)))
+        return im
+    return scene_img(slug, by_id[x]) if x in by_id else None
+
+
 def render_promo_thumb(slug: str, p: dict, pr: dict, i: int) -> None:
     t = pr["thumbs"][i]
     by_id = {s["id"]: s for s in p["scenes"]}
-    imgs = [scene_img(slug, by_id[x]) for x in t.get("scenes", []) if x in by_id][:3]
+    imgs = [im for im in (promo_img(slug, by_id, x) for x in t.get("scenes", [])) if im is not None][:3]
     im = promo.render_thumb(imgs, t.get("text", ""), t.get("hl", ""), t.get("style", "impacto"), t.get("color", "amarelo"),
                             t.get("pair"), t.get("tag", ""))
     im.save(promo_dir(slug) / f"thumb_{i}.jpg", quality=92)
@@ -1115,6 +1132,7 @@ def get_promo(slug: str):
 @app.post("/api/projects/{slug}/promo")
 def make_promo(slug: str, body: dict):
     extra = str(body.get("extra") or "")
+    query = str(body.get("query") or "").strip()
 
     def work(job):
         cfg = load_settings()
@@ -1156,22 +1174,94 @@ def make_promo(slug: str, body: dict):
         job["progress"] = 0.85
         ranked = rank_scenes(slug, p, pkg["scenes"])
         texts = pkg["thumb_texts"]
-        thumbs = []
+        # artes prontas do manhwa (capas e banners oficiais): ficam bem melhores que os quadros
+        web = []
+        q = query or p.get("series") or p.get("name") or ""
+        if q:
+            job["message"] = f"Buscando artes de \"{q}\" na internet..."
+            found = webart.search(q)
+            banners = [x for x in found if x["kind"] == "banner"][:1]
+            covers = [x for x in found if x["kind"] != "banner"][:7]
+            with ThreadPoolExecutor(4) as pool:
+                for wid in pool.map(lambda x: _try_dl(x["url"], web_dir(slug)), banners + covers):
+                    if wid:
+                        web.append(wid)
+            check_cancel(job)
+        covers_ids = web[1:] if len(web) > 2 else web
         r = ranked or []
         def pick(*idx):
             return [r[k % len(r)] for k in idx] if r else []
+        def wpick(*idx):
+            return [covers_ids[k % len(covers_ids)] for k in idx] if covers_ids else []
+        has_web = len(web) >= 2
         thumbs = [
-            {"style": "versus", "color": "amarelo", "scenes": pick(3, 0), "pair": pkg["versus"], "text": texts[0], "hl": pkg["highlight"][0], "tag": ""},
-            {"style": "trio", "color": "ciano", "scenes": pick(1, 4, 5), "pair": pkg["versus"], "text": texts[0], "hl": pkg["highlight"][0], "tag": ""},
-            {"style": "heroi", "color": "roxo", "scenes": pick(2), "pair": pkg["versus"], "text": pkg["label"], "hl": "", "tag": ""},
+            {"style": "versus", "color": "amarelo", "scenes": wpick(len(covers_ids) - 1, 0) if has_web else pick(3, 0), "pair": pkg["versus"], "text": texts[0], "hl": pkg["highlight"][0], "tag": ""},
+            {"style": "trio", "color": "roxo", "scenes": wpick(1, 2, 3) if has_web else pick(1, 4, 5), "pair": pkg["versus"], "text": texts[0], "hl": pkg["highlight"][0], "tag": ""},
+            {"style": "heroi", "color": "ciano", "scenes": web[:1] if has_web else pick(2), "pair": pkg["versus"], "text": pkg["label"], "hl": "", "tag": ""},
         ]
-        pr = {**pkg, "thumbs": thumbs, "title": 0, "thumb": 0, "ranked": ranked[:24], "created": time.time()}
+        pr = {**pkg, "thumbs": thumbs, "title": 0, "thumb": 0, "ranked": ranked[:24], "web": web, "query": q, "created": time.time()}
         for i in range(len(thumbs)):
             check_cancel(job)
             render_promo_thumb(slug, p, pr, i)
         save_promo(slug, pr)
         return {"ok": True}
     return {"job": start_job(work)}
+
+
+def _try_dl(url: str, folder: Path) -> str | None:
+    try:
+        return webart.download(url, folder)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+@app.get("/api/projects/{slug}/promo/web")
+def search_web_art(slug: str, q: str = ""):
+    load(slug)
+    res = webart.search(q)
+    if not res:
+        raise HTTPException(404, "Não achei artes desse manhwa. Tente o nome em inglês ou o original (ex.: Solo Leveling, Na Honjaman Level Up).")
+    return {"results": res}
+
+
+_thumb_cache: dict[str, bytes] = {}
+
+
+@app.get("/api/webthumb")
+def web_thumb(u: str):
+    """Miniatura das artes da internet passando pelo app (o MangaDex bloqueia imagem embutida em outro site)."""
+    import urllib.parse as up
+    host = up.urlparse(u).hostname or ""
+    if not (host.endswith("anilist.co") or host.endswith("mangadex.org")):
+        raise HTTPException(400)
+    if u not in _thumb_cache:
+        try:
+            data = webart._get(u, timeout=30)
+        except Exception:  # noqa: BLE001
+            raise HTTPException(404) from None
+        if len(_thumb_cache) > 300:
+            _thumb_cache.clear()
+        _thumb_cache[u] = data
+    from fastapi import Response
+    return Response(_thumb_cache[u], media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+
+@app.post("/api/projects/{slug}/promo/web")
+def add_web_art(slug: str, body: dict):
+    pr = load_promo(slug)
+    if not pr:
+        raise HTTPException(404, "Gere o pacote do YouTube primeiro.")
+    try:
+        wid = webart.download(str(body.get("url") or ""), web_dir(slug))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, f"Não consegui baixar essa imagem: {e}") from None
+    pr.setdefault("web", [])
+    if wid not in pr["web"]:
+        pr["web"].insert(0, wid)
+    if body.get("q"):
+        pr["query"] = str(body["q"])
+    save_promo(slug, pr)
+    return {"id": wid, "promo": promo_view(slug, pr)}
 
 
 @app.put("/api/projects/{slug}/promo")

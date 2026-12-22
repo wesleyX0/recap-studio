@@ -1,7 +1,8 @@
 {
-  "version": "2.7.1",
+  "version": "2.8.0",
   "notes": [
-    "Corrige o roteiro em branco: o app agora entende os formatos de resposta do Gemini novo e lê de novo as cenas que ficaram vazias"
+    "Thumbnails com artes oficiais: o app busca as capas e artes do manhwa na internet (AniList e MangaDex) e monta a thumbnail com elas",
+    "Dá pra buscar outro nome e escolher qualquer arte pra cada lado da thumbnail"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -11,7 +12,7 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "8b2baed324129159e4b0707deaa4be475f9629c44b726285d485eeaa150fa2c8"
+      "sha256": "7d7f95906c36303969476f047455369174ff1a81cacd783715dd624687182313"
     },
     {
       "path": "backend/core/__init__.py",
@@ -74,14 +75,19 @@
       "sha256": "d013a159cc0547858b62270720413a0c5b4d34b0358234fe0f9d29d548a40c55"
     },
     {
+      "path": "backend/core/webart.py",
+      "url": "../backend/core/webart.py",
+      "sha256": "34cd2768720b54a4dcffa46d435179d1589000014c8d6786c8a1ef590585fcb1"
+    },
+    {
       "path": "backend/static/app.css",
       "url": "../backend/static/app.css",
-      "sha256": "302fbcb5e78a3379dfdb3350742c4f14cb13aa7fd3f1369cca27ee405a01150a"
+      "sha256": "5c3d7d0345be9a55ba9420755c065f60fee3d9bb6a3b0555cba71e3f366d62d2"
     },
     {
       "path": "backend/static/app.js",
       "url": "../backend/static/app.js",
-      "sha256": "4546511c6fce61201f4c1f34021b58a2e7c6513d8cb0d1a4c4623fcbbae3ac5f"
+      "sha256": "a6b11f2ace241568722fb5c0cd2a51a9e70a066671af5664581e2197cfc57941"
     },
     {
       "path": "backend/static/icon.png",
@@ -111,7 +117,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "ce8f89b934fbeac465e137f180c88f603e207114dac58fc77b7e150186151805"
+      "sha256": "f74383c8697128526d86f1ce4b41b8c0d9ae44b9564efbffb7e81ab1aa5bec31"
     },
     {
       "path": "app/preload.js",
