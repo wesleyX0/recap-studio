@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 import traceback
+import urllib.parse
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -23,9 +24,9 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-from core import capcut, importer, panels, promo, providers, render, script_ai, tts, webart
+from core import capcut, importer, panels, promo, providers, publish, render, script_ai, tts, webart
 
-VERSION = "2.10.0"
+VERSION = "2.11.0"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
@@ -1355,6 +1356,8 @@ def export_capcut(slug: str, body: dict):
             cur = load(slug)
             cur["last_export"] = {"at": time.time(), **res}
             save(slug, cur)
+        stat_event("export", slug=slug, name=p.get("name", slug), series=p.get("series", ""),
+                   dur=float(res.get("duration") or 0), scenes=len(items))
         return res
     return {"job": start_job(work)}
 
@@ -1663,6 +1666,351 @@ def save_promo_files(slug: str, body: dict):
            f"OUTROS TÍTULOS\n" + "\n".join(t for t in titles if t != title) + "\n")
     (d / "titulo e descricao.txt").write_text(txt, encoding="utf-8")
     return {"folder": str(d), "thumbnail": str(d / "thumbnail.jpg")}
+
+
+# ---------------------------------------------------------------- estatísticas e painel
+
+STATS = DATA / "_estatisticas.json"
+_stats_lock = threading.Lock()
+MIN_SAVED_PER_VIDEO_MIN = 25      # minutos de edição manual por minuto de vídeo de recap (estimativa)
+
+
+def _read_json(f: Path, default):
+    try:
+        return json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def stat_event(kind: str, **kw) -> None:
+    with _stats_lock:
+        st = _read_json(STATS, {"events": []})
+        st["events"].append({"kind": kind, "t": time.time(), **kw})
+        st["events"] = st["events"][-5000:]
+        _replace_write(STATS, json.dumps(st, ensure_ascii=False))
+
+
+def _replace_write(f: Path, text: str) -> None:
+    tmp = f.with_name(f.name + f".{threading.get_ident()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    _replace(tmp, f)
+
+
+@app.get("/api/dashboard")
+def dashboard():
+    ev = _read_json(STATS, {"events": []})["events"]
+    exports = [e for e in ev if e["kind"] == "export"]
+    seen = {e.get("slug") for e in exports}
+    plist = projects()
+    for p in plist:                                    # exportações de antes do painel existir
+        le = p.get("exported")
+        if le and p["slug"] not in seen:
+            exports.append({"kind": "export", "t": le.get("at", p["updated"]), "slug": p["slug"], "name": p["name"],
+                            "series": p["series"], "dur": float(le.get("duration") or 0), "scenes": p["scenes"]})
+    now = time.time()
+    week = 7 * 86400
+    total_min = sum(e.get("dur", 0) for e in exports) / 60
+    weeks = []
+    for k in range(7, -1, -1):
+        a, b = now - (k + 1) * week, now - k * week
+        weeks.append({"start": a, "count": sum(1 for e in exports if a <= e["t"] < b)})
+    series: dict[str, int] = {}
+    for e in exports:
+        series[e.get("series") or "Sem série"] = series.get(e.get("series") or "Sem série", 0) + 1
+    posts = load_posts()
+    upcoming = sorted((p for p in posts if p["status"] in ("aguardando", "enviando", "agendado")), key=lambda p: p["when"])[:6]
+    chs = {c["id"]: c for c in channels_public()}
+    return {
+        "videos": len(exports), "videos_week": sum(1 for e in exports if e["t"] >= now - week),
+        "minutes": round(total_min, 1), "hours_saved": round(total_min * MIN_SAVED_PER_VIDEO_MIN / 60, 1),
+        "chapters": len(plist), "scenes_narrated": sum(p["voiced"] for p in plist),
+        "in_progress": [p for p in plist if not p.get("exported") and p["pages"]][:4],
+        "weeks": weeks, "series": sorted(series.items(), key=lambda kv: -kv[1])[:5],
+        "posted": sum(1 for p in posts if p["status"] in ("publicado", "agendado")),
+        "upcoming": [{**p, "channel_name": chs.get(p["channel"], {}).get("name", "?"),
+                      "platform": chs.get(p["channel"], {}).get("platform", "")} for p in upcoming],
+        "recent": sorted(exports, key=lambda e: -e["t"])[:5],
+    }
+
+
+# ---------------------------------------------------------------- canais e postagens
+
+CHANNELS = SETTINGS.parent / "canais.json"     # tokens ficam junto da config, fora da pasta de capítulos
+POSTS = DATA / "_postagens.json"
+OAUTH_PORT = 53682
+REDIRECT = f"http://127.0.0.1:{OAUTH_PORT}/callback"
+_pub_lock = threading.Lock()
+_oauth: dict = {}
+
+
+def load_channels() -> dict:
+    return _read_json(CHANNELS, {"creds": {}, "channels": []})
+
+
+def save_channels(d: dict) -> None:
+    _replace_write(CHANNELS, json.dumps(d, ensure_ascii=False, indent=1))
+
+
+def channels_public() -> list[dict]:
+    return [{k: c.get(k) for k in ("id", "name", "platform", "avatar")} for c in load_channels()["channels"]]
+
+
+def load_posts() -> list[dict]:
+    return _read_json(POSTS, [])
+
+
+def save_posts(ps: list[dict]) -> None:
+    _replace_write(POSTS, json.dumps(ps, ensure_ascii=False, indent=1))
+
+
+def update_post(pid: str, **kw) -> dict | None:
+    with _pub_lock:
+        ps = load_posts()
+        for p in ps:
+            if p["id"] == pid:
+                p.update(kw)
+                save_posts(ps)
+                return p
+    return None
+
+
+@app.get("/api/channels")
+def channels_get():
+    d = load_channels()
+    return {"channels": channels_public(), "redirect": REDIRECT,
+            "creds": {k: {"client_id": v.get("client_id", ""), "has_secret": bool(v.get("client_secret"))} for k, v in d["creds"].items()},
+            "pending": _oauth.get("result")}
+
+
+@app.post("/api/channels/creds")
+def channels_creds(body: dict):
+    plat = body.get("platform")
+    if plat not in ("youtube", "tiktok"):
+        raise HTTPException(400)
+    d = load_channels()
+    cur = d["creds"].get(plat, {})
+    cur["client_id"] = (body.get("client_id") or "").strip()
+    if body.get("client_secret"):
+        cur["client_secret"] = body["client_secret"].strip()
+    d["creds"][plat] = cur
+    save_channels(d)
+    return channels_get()
+
+
+def _oauth_server(platform: str, state: str) -> None:
+    """Servidor de uma vez só na porta fixa, que recebe a volta do login."""
+    import http.server  # noqa: PLC0415
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            if not self.path.startswith("/callback"):
+                self.send_response(404)
+                self.end_headers()
+                return
+            ok, msg = False, ""
+            if q.get("state", [""])[0] != state:
+                msg = "Esse login não foi pedido pelo app. Tente conectar de novo."
+            elif q.get("error"):
+                msg = "Você cancelou ou o site recusou o login: " + q["error"][0]
+            else:
+                try:
+                    d = load_channels()
+                    ch = publish.exchange(platform, d["creds"][platform], q["code"][0], REDIRECT)
+                    d["channels"] = [c for c in d["channels"] if not (c["platform"] == platform and c["id"] == ch["id"])] + [ch]
+                    save_channels(d)
+                    ok, msg = True, f"Canal \"{ch['name']}\" conectado."
+                except Exception as e:  # noqa: BLE001
+                    log_error("oauth", e)
+                    msg = f"Não consegui conectar: {e}"
+            _oauth["result"] = {"ok": ok, "message": msg, "t": time.time()}
+            page = (f"<!doctype html><meta charset='utf-8'><title>Recap Studio</title><body style='font-family:system-ui;background:#111;color:#eee;"
+                    f"display:grid;place-items:center;height:90vh;text-align:center'><div><h2>{'✅' if ok else '⚠️'} {html_escape(msg)}</h2>"
+                    "<p>Pode fechar esta aba e voltar pro Recap Studio.</p></div>").encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+            _oauth["done"] = True
+
+    old = _oauth.get("server")
+    if old:
+        try:
+            old.shutdown()
+            old.server_close()
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        srv = http.server.HTTPServer(("127.0.0.1", OAUTH_PORT), H)
+    except OSError:
+        raise HTTPException(409, f"A porta {OAUTH_PORT} está ocupada. Feche outros programas e tente de novo.") from None
+    _oauth.update(server=srv, done=False, result=None)
+
+    def run():
+        deadline = time.time() + 600
+        srv.timeout = 1
+        while not _oauth.get("done") and time.time() < deadline:
+            srv.handle_request()
+        srv.server_close()
+        if _oauth.get("server") is srv:
+            _oauth["server"] = None
+    threading.Thread(target=run, daemon=True).start()
+
+
+def html_escape(s: str) -> str:
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+@app.post("/api/channels/connect")
+def channels_connect(body: dict):
+    plat = body.get("platform")
+    cr = load_channels()["creds"].get(plat or "", {})
+    if not cr.get("client_id") or not cr.get("client_secret"):
+        raise HTTPException(400, "Cole o ID e a chave secreta do app primeiro (veja o passo a passo).")
+    state = publish.new_state()
+    _oauth_server(plat, state)
+    return {"url": publish.auth_url(plat, cr["client_id"], REDIRECT, state)}
+
+
+@app.delete("/api/channels/{cid}")
+def channels_delete(cid: str):
+    d = load_channels()
+    d["channels"] = [c for c in d["channels"] if c["id"] != cid]
+    save_channels(d)
+    return channels_get()
+
+
+@app.get("/api/posts")
+def posts_get():
+    chs = {c["id"]: c for c in channels_public()}
+    return {"posts": sorted(({**p, "channel_name": chs.get(p["channel"], {}).get("name", "Canal removido"),
+                              "platform": chs.get(p["channel"], {}).get("platform", "")} for p in load_posts()),
+                            key=lambda p: -p["when"] if p["status"] in ("publicado", "erro", "agendado") else p["when"]),
+            "channels": list(chs.values())}
+
+
+@app.post("/api/posts")
+def posts_add(body: dict):
+    video = Path(body.get("video") or "")
+    if not video.is_file():
+        raise HTTPException(400, "Escolha o arquivo do vídeo (o MP4 que o CapCut exportou).")
+    targets = body.get("channels") or ([body["channel"]] if body.get("channel") else [])
+    chs = {c["id"]: c for c in channels_public()}
+    targets = [t for t in targets if t in chs]
+    if not targets:
+        raise HTTPException(400, "Escolha pelo menos um canal.")
+    title = (body.get("title") or "").strip()
+    if not title:
+        raise HTTPException(400, "Escreva o título do vídeo.")
+    when = float(body.get("when") or time.time())
+    thumb = body.get("thumb") or ""
+    made = []
+    with _pub_lock:
+        ps = load_posts()
+        for t in targets:
+            p = {"id": uuid.uuid4().hex[:10], "channel": t, "video": str(video), "title": title,
+                 "description": body.get("description") or "", "tags": [x.strip() for x in (body.get("tags") or "").split(",") if x.strip()],
+                 "when": when, "kind": body.get("kind") or "video", "thumb": thumb if thumb and Path(thumb).is_file() else "",
+                 "status": "aguardando", "progress": 0.0, "message": "", "url": "", "created": time.time(),
+                 "slug": body.get("slug") or ""}
+            ps.append(p)
+            made.append(p)
+        save_posts(ps)
+    _pub_wake.set()
+    return {"posts": made}
+
+
+@app.delete("/api/posts/{pid}")
+def posts_delete(pid: str):
+    with _pub_lock:
+        ps = load_posts()
+        p = next((x for x in ps if x["id"] == pid), None)
+        if p and p["status"] == "enviando":
+            p["cancel"] = True
+            save_posts(ps)
+            return {"ok": True}
+        save_posts([x for x in ps if x["id"] != pid])
+    return {"ok": True}
+
+
+@app.post("/api/posts/{pid}/retry")
+def posts_retry(pid: str):
+    update_post(pid, status="aguardando", message="", progress=0.0, cancel=False)
+    _pub_wake.set()
+    return {"ok": True}
+
+
+_pub_wake = threading.Event()
+
+
+def _due(p: dict, plat: str) -> bool:
+    # YouTube: sobe assim que dá (ele mesmo publica na hora marcada). TikTok: sobe na hora marcada.
+    return p["status"] == "aguardando" and (plat == "youtube" or p["when"] <= time.time())
+
+
+def _publisher() -> None:
+    while True:
+        _pub_wake.wait(20)
+        _pub_wake.clear()
+        try:
+            d = load_channels()
+            chs = {c["id"]: c for c in d["channels"]}
+            for p in load_posts():
+                ch = chs.get(p["channel"])
+                if not ch or not _due(p, ch["platform"]):
+                    continue
+                plat = ch["platform"]
+                update_post(p["id"], status="enviando", progress=0.0, message="Enviando...")
+                try:
+                    ch = publish.refresh(ch, d["creds"].get(plat, {}))
+                    d2 = load_channels()
+                    d2["channels"] = [ch if c["id"] == ch["id"] else c for c in d2["channels"]]
+                    save_channels(d2)
+
+                    def prog(x, pid=p["id"]):
+                        update_post(pid, progress=round(x, 3), message=f"Enviando... {int(x * 100)}%")
+
+                    def cancel(pid=p["id"]):
+                        q = next((y for y in load_posts() if y["id"] == pid), None)
+                        return not q or q.get("cancel")
+                    video = Path(p["video"])
+                    if not video.is_file():
+                        raise publish.PublishError("O arquivo do vídeo não existe mais nesse lugar.")
+                    if plat == "youtube":
+                        r = publish.youtube_upload(ch, video, p["title"], p["description"], p["tags"], p["when"],
+                                                   short=p["kind"] == "short", progress=prog, cancel=cancel)
+                        if p.get("thumb"):
+                            try:
+                                publish.youtube_thumbnail(ch, r["id"], Path(p["thumb"]))
+                            except publish.PublishError as e:
+                                log_error("thumbnail", e)
+                        future = p["when"] > time.time() + 60
+                        update_post(p["id"], status="agendado" if future else "publicado", progress=1.0, url=r["url"],
+                                    message="O YouTube publica sozinho na hora marcada." if future else "Publicado.")
+                    else:
+                        r = publish.tiktok_upload(ch, video, (p["title"] + " " + p["description"]).strip(), progress=prog, cancel=cancel)
+                        msg = ("Enviado como PRIVADO: o TikTok só libera público depois que o app for aprovado por eles."
+                               if r["private_only"] else "Publicado no TikTok.")
+                        update_post(p["id"], status="publicado", progress=1.0, message=msg)
+                    stat_event("post", platform=plat, post=p["id"])
+                except Exception as e:  # noqa: BLE001
+                    log_error(f"postagem {plat}", e)
+                    msg = str(e)
+                    if "uploadLimitExceeded" in msg or "quotaExceeded" in msg:
+                        msg = "Limite diário do YouTube atingido. Tento de novo amanhã ou clique em Tentar de novo."
+                    elif "Envio cancelado" in msg:
+                        update_post(p["id"], status="cancelado", message="Envio cancelado.")
+                        continue
+                    update_post(p["id"], status="erro", message=msg[:400])
+        except Exception as e:  # noqa: BLE001
+            log_error("publisher", e)
+
+
+threading.Thread(target=_publisher, daemon=True).start()
 
 
 @app.get("/api/jobs/{jid}")

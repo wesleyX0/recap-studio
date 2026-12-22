@@ -1,11 +1,8 @@
 {
-  "version": "2.10.0",
+  "version": "2.11.0",
   "notes": [
-    "Vários capítulos de uma vez: o app corta, escreve, narra e manda cada um pro CapCut",
-    "Importa capítulos em ZIP, CBZ e PDF e pula sozinho as páginas de créditos e repetidas",
-    "Nomes fixos dos personagens por série",
-    "Músicas de fundo próprias do app (sem direitos autorais) e som de transição nas trocas de cena",
-    "Voz no clima da cena e vozes mais naturais primeiro na lista"
+    "Novo Painel com seus números: vídeos feitos, horas economizadas, vídeos por semana e próximas postagens",
+    "Nova aba Postagens: conecte canais do YouTube e do TikTok e agende vídeos e Shorts"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -15,7 +12,7 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "97feb88c1ce2f7a7b274be1ea0c23813938624d884b89aafbef8340a7554ce9b"
+      "sha256": "a3b8bc5e0857815d9d945cf8d47eb4d1c4831f7c90e3fa6cef64a31fee53b952"
     },
     {
       "path": "backend/core/__init__.py",
@@ -118,6 +115,11 @@
       "sha256": "0a4f7a59ab513fa003bb032f572c5577128926b17cfd0a079c453183ee44e2d8"
     },
     {
+      "path": "backend/core/publish.py",
+      "url": "../backend/core/publish.py",
+      "sha256": "e1a69b4de3e305f03c62c7b962b13e27c76f40fabf15d4cabfc559b9b7c3c554"
+    },
+    {
       "path": "backend/core/render.py",
       "url": "../backend/core/render.py",
       "sha256": "f2c38d0ce75b70e2b5dcf66e4b6f6d4abcaa64d659a3ce1a0b1d621927c09042"
@@ -140,12 +142,12 @@
     {
       "path": "backend/static/app.css",
       "url": "../backend/static/app.css",
-      "sha256": "cdcd2ffd75be8fa89f761c01efbe366508fc38d6d37dbb1adc9771162056be39"
+      "sha256": "2c9a68a2c883dcc54dda20037a99b9fbd210e72f0488d8702de422b149e100f1"
     },
     {
       "path": "backend/static/app.js",
       "url": "../backend/static/app.js",
-      "sha256": "ef0ea0b97c3ecb8806b1aa46e5d55f1f97cf8cbd7bec239badd6e9ecb48eced9"
+      "sha256": "9887175488b83ff3a97181148a873cc1526bc5883df6da1ecc0bf8f56105fe06"
     },
     {
       "path": "backend/static/icon.png",
@@ -175,7 +177,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "d6e9404fb36a5471bb85d29987edd8b1fc5c0f9ca25521882a461db4850f7401"
+      "sha256": "bfb0cd0ea07d5eef0db75bd2ceec25b14471af08848000b4f36a14a337d39f8f"
     },
     {
       "path": "app/preload.js",

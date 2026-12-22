@@ -49,6 +49,10 @@ const IC = {
   cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
   music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/>',
+  grid: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  send: '<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>',
+  cal: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
   yt: '<rect x="2.5" y="5" width="19" height="14" rx="4"/><path d="M10 9.2v5.6l4.8-2.8z" fill="currentColor"/>',
   sub: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15h4M13 15h4M7 11h10"/>',
 };
@@ -191,6 +195,194 @@ function renderJob() {
   $('button', el).onclick = () => { S.job.cancelling = true; renderJob(); post(`/api/jobs/${S.job.id}/cancel`); };
   document.dispatchEvent(new Event('jobchange'));
   updateToolbarState();
+}
+
+/* ============================================================ painel */
+const fmtNum = n => Number(n).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+const fmtWhen = t => new Date(t * 1000).toLocaleString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const POST_STATUS = { aguardando: ['clock', 'Na fila', ''], enviando: ['upload', 'Enviando', 'accent'], agendado: ['cal', 'Agendado no YouTube', 'info'], publicado: ['check', 'Publicado', 'ok'], erro: ['alert', 'Erro', 'bad'], cancelado: ['x', 'Cancelado', ''] };
+const platIcon = p => p === 'tiktok' ? '<b class="plat tt">TikTok</b>' : '<b class="plat yt">YouTube</b>';
+
+async function showDash() {
+  S.view = 'dash'; S.P = null; S.sel.clear(); S.active = null; stopAudio();
+  renderTitle();
+  const app = $('#app');
+  app.innerHTML = '<div class="view home dash"><div class="spin"></div></div>';
+  const root = $('.dash', app);
+  let d;
+  try { d = await api('/api/dashboard'); } catch (e) { root.innerHTML = `<p>${esc(e.message)}</p>`; return; }
+  if (S.view !== 'dash') return;
+  const max = Math.max(1, ...d.weeks.map(w => w.count));
+  const H = 150, bw = 100 / d.weeks.length;
+  const bars = d.weeks.map((w, i) => {
+    const h = w.count ? Math.max(6, w.count / max * (H - 26)) : 0;
+    const label = new Date(w.start * 1000 + 86400000).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+    return `<div class="wbar" style="left:${i * bw}%;width:${bw}%" data-tip="${w.count} ${w.count === 1 ? 'vídeo' : 'vídeos'} na semana de ${label}">
+      ${w.count ? `<span class="v">${w.count}</span>` : ''}<i style="height:${h}px"></i><em>${label}</em></div>`;
+  }).join('');
+  const tiles = [
+    ['film', d.videos, d.videos === 1 ? 'vídeo feito' : 'vídeos feitos', `${d.videos_week} nesta semana`],
+    ['clock', fmtNum(d.hours_saved) + ' h', 'de edição economizadas', 'estimativa: 25 min por minuto de vídeo'],
+    ['play', fmtNum(d.minutes) + ' min', 'de vídeo criados', `${d.scenes_narrated} cenas narradas`],
+    ['send', d.posted, d.posted === 1 ? 'postagem' : 'postagens', `${d.upcoming.length} na fila`],
+  ];
+  root.innerHTML = `<div class="home-head"><div class="grow"><h1>Painel</h1><p>Seu canal em números</p></div>
+      <button class="btn" id="dBatch">${icon('layers')} Vários capítulos</button><button class="btn primary" id="dNew">${icon('plus')} Novo capítulo</button></div>
+    <div class="tiles">${tiles.map(([ic, v, l, s]) => `<div class="tile"><div class="tic">${icon(ic)}</div><b>${v}</b><span>${l}</span><small>${esc(String(s))}</small></div>`).join('')}</div>
+    <div class="dgrid">
+      <section class="panel"><div class="ph"><b>Vídeos por semana</b><span>últimas 8 semanas</span></div>
+        <div class="wchart" style="height:${H + 22}px">${bars}</div>
+        <table class="sr-only"><tr><th>Semana</th><th>Vídeos</th></tr>${d.weeks.map(w => `<tr><td>${new Date(w.start * 1000).toLocaleDateString('pt-BR')}</td><td>${w.count}</td></tr>`).join('')}</table></section>
+      <section class="panel"><div class="ph"><b>Próximas postagens</b><button class="btn ghost sm" id="dPosts">Ver todas ${icon('right', 'sm')}</button></div>
+        ${d.upcoming.length ? `<div class="plist">${d.upcoming.map(p => `<div class="prow">${platIcon(p.platform)}<div class="grow"><b>${esc(p.title)}</b><span>${esc(p.channel_name)} · ${fmtWhen(p.when)}</span></div><span class="pill ${POST_STATUS[p.status][2]}">${POST_STATUS[p.status][1]}</span></div>`).join('')}</div>`
+          : `<div class="dempty">${icon('cal', 'lg')}<span>Nada agendado ainda.</span><button class="btn sm" id="dSched">${icon('plus', 'sm')} Agendar um vídeo</button></div>`}</section>
+      <section class="panel"><div class="ph"><b>Continuar de onde parou</b></div>
+        ${d.in_progress.length ? `<div class="plist">${d.in_progress.map(p => `<div class="prow click" data-slug="${esc(p.slug)}"><div class="mini" ${p.thumb ? `style="background-image:url('${esc(p.thumb)}')"` : ''}></div><div class="grow"><b>${esc(p.name)}</b><span>${p.scenes ? `${p.scripted}/${p.scenes} com roteiro · ${p.voiced}/${p.scenes} narradas` : `${p.pages} páginas · falta cortar`}</span></div>${icon('right', 'sm')}</div>`).join('')}</div>`
+          : `<div class="dempty">${icon('check', 'lg')}<span>Tudo exportado. Bora pro próximo capítulo!</span></div>`}</section>
+      <section class="panel"><div class="ph"><b>Últimos vídeos</b></div>
+        ${d.recent.length ? `<div class="plist">${d.recent.map(e => `<div class="prow"><div class="tic sm">${icon('film', 'sm')}</div><div class="grow"><b>${esc(e.name || e.slug)}</b><span>${esc(e.series || 'Sem série')} · ${fmtClock(e.dur || 0)} · ${timeAgo(e.t)}</span></div></div>`).join('')}</div>`
+          : `<div class="dempty">${icon('film', 'lg')}<span>Seus vídeos exportados aparecem aqui.</span></div>`}</section>
+    </div>`;
+  $('#dNew', root).onclick = newChapter;
+  $('#dBatch', root).onclick = async () => batchDialog(await api('/api/projects'));
+  $('#dPosts', root).onclick = showPosts;
+  if ($('#dSched', root)) $('#dSched', root).onclick = () => postDialog();
+  $$('.prow.click', root).forEach(r => r.onclick = () => openProject(r.dataset.slug));
+  $$('.wbar', root).forEach(b => { b.title = b.dataset.tip; });
+}
+
+/* ============================================================ postagens */
+async function showPosts() {
+  S.view = 'posts'; S.P = null; S.sel.clear(); S.active = null; stopAudio();
+  renderTitle();
+  const app = $('#app');
+  app.innerHTML = '<div class="view home posts"><div class="spin"></div></div>';
+  const root = $('.posts', app);
+  let d, ch;
+  try { [d, ch] = await Promise.all([api('/api/posts'), api('/api/channels')]); } catch (e) { root.innerHTML = `<p>${esc(e.message)}</p>`; return; }
+  if (S.view !== 'posts') return;
+  const row = p => {
+    const [ic, lab, cls] = POST_STATUS[p.status] || POST_STATUS.aguardando;
+    return `<div class="prow post" data-id="${p.id}">${platIcon(p.platform)}
+      <div class="grow"><b>${esc(p.title)}</b><span>${esc(p.channel_name)} · ${p.kind === 'short' ? 'Short · ' : ''}${fmtWhen(p.when)}${p.message ? ' · ' + esc(p.message) : ''}</span>
+        ${p.status === 'enviando' ? `<div class="minibar" style="margin-top:6px"><i style="width:${Math.round(p.progress * 100)}%"></i></div>` : ''}</div>
+      <span class="pill ${cls}">${icon(ic, 'sm')} ${lab}</span>
+      ${p.url ? `<button class="btn ghost icon sm" data-open="${esc(p.url)}" title="Abrir">${icon('ext', 'sm')}</button>` : ''}
+      ${['erro', 'cancelado'].includes(p.status) ? `<button class="btn ghost sm" data-retry="${p.id}">${icon('refresh', 'sm')} Tentar de novo</button>` : ''}
+      <button class="btn ghost icon sm" data-del="${p.id}" title="${p.status === 'enviando' ? 'Cancelar envio' : 'Tirar da lista'}">${icon(p.status === 'enviando' ? 'x' : 'trash', 'sm')}</button></div>`;
+  };
+  const queue = d.posts.filter(p => ['aguardando', 'enviando'].includes(p.status));
+  const done = d.posts.filter(p => !['aguardando', 'enviando'].includes(p.status));
+  root.innerHTML = `<div class="home-head"><div class="grow"><h1>Postagens</h1><p>Agende vídeos e Shorts no YouTube e no TikTok</p></div>
+      <button class="btn primary" id="pNew" ${ch.channels.length ? '' : 'disabled'}>${icon('cal')} Agendar vídeo</button></div>
+    <div class="dgrid">
+      <section class="panel"><div class="ph"><b>Canais conectados</b></div>
+        ${ch.channels.length ? `<div class="plist">${ch.channels.map(c => `<div class="prow">${c.avatar ? `<img class="av" src="${esc(c.avatar)}" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}${platIcon(c.platform)}<div class="grow"><b>${esc(c.name)}</b></div><button class="btn ghost icon sm" data-unlink="${esc(c.id)}" title="Desconectar">${icon('trash', 'sm')}</button></div>`).join('')}</div>` : '<div class="dempty" style="padding:14px">' + icon('link', 'lg') + '<span>Nenhum canal conectado ainda.</span></div>'}
+        <div style="display:flex;gap:8px;margin-top:12px"><button class="btn block" id="cYt">${icon('plus', 'sm')} Conectar YouTube</button><button class="btn block" id="cTt">${icon('plus', 'sm')} Conectar TikTok</button></div></section>
+      <section class="panel"><div class="ph"><b>Na fila</b><span>${queue.length}</span></div>
+        ${queue.length ? `<div class="plist">${queue.map(row).join('')}</div>` : `<div class="dempty">${icon('cal', 'lg')}<span>${ch.channels.length ? 'Nada na fila. Clique em Agendar vídeo.' : 'Conecte um canal pra começar.'}</span></div>`}
+        <div class="hint" style="margin-top:10px">${icon('info', 'sm')} YouTube: o vídeo sobe na hora e o próprio YouTube publica no horário marcado, mesmo com o PC desligado. TikTok: o app posta no horário, então o Recap Studio precisa estar aberto nessa hora.</div></section>
+    </div>
+    ${done.length ? `<section class="panel" style="margin-top:18px;max-width:1400px"><div class="ph"><b>Histórico</b></div><div class="plist">${done.map(row).join('')}</div></section>` : ''}`;
+  $('#pNew', root).onclick = () => postDialog();
+  $('#cYt', root).onclick = () => connectDialog('youtube', ch);
+  $('#cTt', root).onclick = () => connectDialog('tiktok', ch);
+  $$('[data-unlink]', root).forEach(b => b.onclick = async () => { if (await confirmBox('Desconectar canal?', 'Os vídeos já postados continuam no canal. As postagens na fila desse canal param.', 'Desconectar', true)) { await api('/api/channels/' + b.dataset.unlink, { method: 'DELETE' }); showPosts(); } });
+  $$('[data-del]', root).forEach(b => b.onclick = async () => { await api('/api/posts/' + b.dataset.del, { method: 'DELETE' }); showPosts(); });
+  $$('[data-retry]', root).forEach(b => b.onclick = async () => { await post(`/api/posts/${b.dataset.retry}/retry`, {}); showPosts(); });
+  $$('[data-open]', root).forEach(b => b.onclick = () => D ? D.openExternal(b.dataset.open) : window.open(b.dataset.open));
+  if (queue.length) setTimeout(() => { if (S.view === 'posts' && !document.querySelector('.overlay')) showPosts(); }, 4000);
+}
+
+function connectDialog(plat, ch) {
+  const yt = plat === 'youtube';
+  const cr = ch.creds[plat] || {};
+  const steps = yt ? `<ol class="steps-list">
+      <li>Abra o <a href="#" class="link" data-url="https://console.cloud.google.com/projectcreate">Google Cloud</a> com a sua conta Google e crie um projeto (nome: Recap Studio).</li>
+      <li>Ative a <a href="#" class="link" data-url="https://console.cloud.google.com/apis/library/youtube.googleapis.com">YouTube Data API v3</a> nesse projeto (botão "Ativar").</li>
+      <li>Em <a href="#" class="link" data-url="https://console.cloud.google.com/auth/branding">Tela de consentimento</a>, preencha nome e e-mail, tipo "Externo", e adicione seu e-mail em "Usuários de teste".</li>
+      <li>Em <a href="#" class="link" data-url="https://console.cloud.google.com/auth/clients">Clientes</a>, clique em "Criar cliente", tipo <b>App para computador</b>. Copie o <b>ID do cliente</b> e a <b>Chave secreta</b> e cole abaixo.</li>
+      <li>Clique em Conectar e escolha o canal.</li></ol>
+      <div class="check callout warn">${icon('alert')}<div><b>Vídeos ficam privados até o Google aprovar</b><span>Enquanto o projeto não passa pela verificação do Google (grátis, pedida na própria tela de consentimento), o YouTube deixa os vídeos enviados por app como privados. Depois de aprovado, eles saem públicos no horário marcado.</span></div></div>`
+    : `<ol class="steps-list">
+      <li>Entre no <a href="#" class="link" data-url="https://developers.tiktok.com/apps/">TikTok for Developers</a> e crie um app.</li>
+      <li>Adicione os produtos <b>Login Kit</b> e <b>Content Posting API</b> (marque "Direct Post").</li>
+      <li>No Login Kit, plataforma <b>Desktop</b>, coloque este endereço de retorno: <code>${esc(ch.redirect)}</code></li>
+      <li>Copie o <b>Client key</b> e o <b>Client secret</b> e cole abaixo. Depois clique em Conectar.</li></ol>
+      <div class="check callout warn">${icon('alert')}<div><b>Posts ficam privados até o TikTok aprovar o app</b><span>Até a revisão do TikTok, tudo que o app posta fica visível só pra você. Depois de aprovado, sai público.</span></div></div>`;
+  const m = modal({ title: yt ? 'Conectar canal do YouTube' : 'Conectar TikTok', sub: 'Configura uma vez só. Depois é só clicar em Conectar pra cada canal.', ic: 'link', cls: 'wide',
+    body: `<div class="mbody">${steps}
+      <div class="row2"><div class="field"><label>${yt ? 'ID do cliente' : 'Client key'}</label><input class="input" id="cId" value="${esc(cr.client_id || '')}"></div>
+        <div class="field"><label>${yt ? 'Chave secreta do cliente' : 'Client secret'}</label><input class="input" id="cSec" type="password" placeholder="${cr.has_secret ? 'Já salva (cole de novo pra trocar)' : ''}"></div></div>
+      <div id="cMsg" class="testmsg"></div></div>`,
+    foot: `<div class="grow"></div><button class="btn" data-close>Fechar</button><button class="btn primary" id="cGo">${icon('link')} Conectar</button>` });
+  $$('[data-url]', m.el).forEach(a => a.onclick = e => { e.preventDefault(); D ? D.openExternal(a.dataset.url) : window.open(a.dataset.url); });
+  $('#cGo', m.el).onclick = async () => {
+    const msg = $('#cMsg', m.el);
+    try {
+      await post('/api/channels/creds', { platform: plat, client_id: $('#cId', m.el).value, client_secret: $('#cSec', m.el).value });
+      const r = await post('/api/channels/connect', { platform: plat });
+      D ? D.openExternal(r.url) : window.open(r.url);
+      msg.className = 'testmsg'; msg.innerHTML = '<div class="spin"></div> Termine o login no navegador que abriu...';
+      const t0 = Date.now();
+      while (Date.now() - t0 < 600000 && document.body.contains(m.el)) {
+        await sleep(1500);
+        const c = await api('/api/channels');
+        if (c.pending && c.pending.t * 1000 > t0) {
+          msg.className = 'testmsg ' + (c.pending.ok ? 'ok' : 'bad'); msg.innerHTML = `${icon(c.pending.ok ? 'check' : 'alert', 'sm')} ${esc(c.pending.message)}`;
+          if (c.pending.ok) { toast(c.pending.message, 'ok'); setTimeout(() => { m.close(); showPosts(); }, 900); }
+          return;
+        }
+      }
+    } catch (e) { msg.className = 'testmsg bad'; msg.innerHTML = `${icon('alert', 'sm')} ${esc(e.message)}`; }
+  };
+}
+
+async function postDialog(pre = {}) {
+  const ch = await api('/api/channels');
+  if (!ch.channels.length) { toast('Conecte um canal primeiro.', 'bad'); return showPosts(); }
+  const plist = await api('/api/projects').catch(() => []);
+  const now = new Date(Date.now() + 3600000); now.setMinutes(0, 0, 0);
+  const local = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  let video = pre.video || '', thumb = '', kind = 'video';
+  const picked = new Set();
+  const m = modal({ title: 'Agendar vídeo', sub: 'Escolha o vídeo que o CapCut exportou, os canais e a hora.', ic: 'cal', cls: 'wide',
+    body: `<div class="mbody">
+      <div class="field"><label>Vídeo</label><div style="display:flex;gap:8px"><input class="input" id="pV" readonly placeholder="Nenhum vídeo escolhido" value="${esc(video)}"><button class="btn" id="pVPick" style="flex:none">${icon('folder')} Escolher MP4</button></div>
+        <div class="hint">No CapCut, clique em Exportar e depois escolha o arquivo aqui. Também dá pra arrastar o arquivo pra esta janela.</div></div>
+      <div class="field"><label>Tipo</label><div class="seg" id="pK"><button data-v="video" class="on">Vídeo normal</button><button data-v="short">Short / vertical</button></div></div>
+      <div class="field"><label>Canais</label><div class="chips" id="pCh">${ch.channels.map(c => `<button class="chip" data-v="${esc(c.id)}">${c.platform === 'tiktok' ? 'TikTok' : 'YouTube'} · ${esc(c.name)}</button>`).join('')}</div></div>
+      <div class="field"><label>Título</label><input class="input" id="pT" maxlength="100" placeholder="Título do vídeo"></div>
+      <div class="field"><label>Descrição <span class="faint" style="font-weight:500">(opcional)</span></label><textarea class="textarea" id="pD" rows="4" placeholder="Descrição e hashtags"></textarea></div>
+      <div class="row2"><div class="field"><label>Tags <span class="faint" style="font-weight:500">(separadas por vírgula, só YouTube)</span></label><input class="input" id="pTg" placeholder="manhwa, recap, anime"></div>
+        <div class="field"><label>Thumbnail <span class="faint" style="font-weight:500">(opcional, só YouTube)</span></label><div style="display:flex;gap:8px"><input class="input" id="pTh" readonly placeholder="Nenhuma"><button class="btn icon" id="pThPick" title="Escolher imagem">${icon('image')}</button></div></div></div>
+      <div class="row2"><div class="field"><label>Quando postar</label><input class="input" type="datetime-local" id="pW" value="${local(now)}"></div>
+        <div class="field"><label>&nbsp;</label><div class="seg" id="pNow"><button data-v="sched" class="on">No horário</button><button data-v="now">Agora</button></div></div></div>
+      ${plist.length ? `<div class="field"><label>Capítulo <span class="faint" style="font-weight:500">(opcional, pro painel)</span></label><select class="select" id="pS"><option value="">Nenhum</option>${plist.map(p => `<option value="${esc(p.slug)}">${esc(p.name)}</option>`).join('')}</select></div>` : ''}
+    </div>`,
+    foot: `<div class="grow"></div><button class="btn" data-close>Cancelar</button><button class="btn primary" id="pGo">${icon('cal')} Agendar</button>` });
+  const el = m.el;
+  let nowMode = false;
+  if (ch.channels.length === 1) picked.add(ch.channels[0].id);
+  const paint = () => $$('#pCh .chip', el).forEach(b => b.classList.toggle('on', picked.has(b.dataset.v)));
+  paint();
+  $$('#pCh .chip', el).forEach(b => b.onclick = () => { picked.has(b.dataset.v) ? picked.delete(b.dataset.v) : picked.add(b.dataset.v); paint(); });
+  $$('#pK button', el).forEach(b => b.onclick = () => { kind = b.dataset.v; $$('#pK button', el).forEach(x => x.classList.toggle('on', x === b)); });
+  $$('#pNow button', el).forEach(b => b.onclick = () => { nowMode = b.dataset.v === 'now'; $$('#pNow button', el).forEach(x => x.classList.toggle('on', x === b)); $('#pW', el).disabled = nowMode; });
+  $('#pVPick', el).onclick = async () => { if (!D) { toast('Disponível no app instalado.'); return; } const p = await (D.pickVideo ? D.pickVideo() : D.pickAudio()); if (p.length) { video = p[0]; $('#pV', el).value = video; if (!$('#pT', el).value) $('#pT', el).value = video.split(/[\\/]/).pop().replace(/\.[^.]+$/, ''); } };
+  $('#pThPick', el).onclick = async () => { if (!D) return; const p = await D.pickImages(); if (p.length) { thumb = p[0]; $('#pTh', el).value = thumb; } };
+  el.ondragover = e => e.preventDefault();
+  el.ondrop = e => { e.preventDefault(); const f = [...e.dataTransfer.files][0]; if (f && D) { video = D.pathForFile(f); $('#pV', el).value = video; } };
+  $('#pGo', el).onclick = async () => {
+    const when = nowMode ? Date.now() / 1000 : new Date($('#pW', el).value).getTime() / 1000;
+    if (!video) { toast('Escolha o vídeo.', 'bad'); return; }
+    if (!picked.size) { toast('Escolha pelo menos um canal.', 'bad'); return; }
+    if (!nowMode && !(when > Date.now() / 1000 - 60)) { toast('Escolha uma data no futuro.', 'bad'); return; }
+    try {
+      const r = await post('/api/posts', { video, channels: [...picked], title: $('#pT', el).value, description: $('#pD', el).value, tags: $('#pTg', el).value, thumb, when, kind, slug: $('#pS', el) ? $('#pS', el).value : '' });
+      m.close(); toast(`${r.posts.length === 1 ? 'Postagem agendada' : r.posts.length + ' postagens agendadas'}.`, 'ok'); showPosts();
+    } catch (e) { toast(e.message, 'bad'); }
+  };
 }
 
 /* ============================================================ início */
@@ -352,7 +544,12 @@ function renderTitle() {
     ex.classList.remove('hidden');
     ex.innerHTML = `${icon('export')} Exportar para o CapCut`;
     ex.disabled = !S.P.scenes.length;
-  } else { cr.innerHTML = ''; ex.classList.add('hidden'); }
+  } else {
+    const tabs = [['dash', 'grid', 'Painel', showDash], ['home', 'layers', 'Capítulos', showHome], ['posts', 'send', 'Postagens', showPosts]];
+    cr.innerHTML = `<nav class="tabs">${tabs.map(([v, ic, l]) => `<button data-v="${v}" class="${S.view === v ? 'on' : ''}">${icon(ic, 'sm')}<span>${l}</span></button>`).join('')}</nav>`;
+    $$('.tabs button', cr).forEach((b, i) => b.onclick = () => tabs[i][3]());
+    ex.classList.add('hidden');
+  }
 }
 async function renameChapter() {
   const m = modal({ title: 'Renomear capítulo', ic: 'sliders',
@@ -360,7 +557,7 @@ async function renameChapter() {
     foot: `<div class="grow"></div><button class="btn" data-close>Cancelar</button><button class="btn primary" id="rok">Salvar</button>` });
   $('#rok', m.el).onclick = async () => { S.P = await put('/api/projects/' + S.P.slug, { name: $('#rn', m.el).value.trim() || S.P.name, series: $('#rs', m.el).value.trim() }); m.close(); renderTitle(); };
 }
-$('#brand').onclick = () => showHome();
+$('#brand').onclick = () => showDash();
 $('#btnSettings').innerHTML = icon('sliders', 'lg');
 $('#btnSettings').onclick = () => openSettings();
 $('#btnExport').onclick = () => openExport();
@@ -1466,7 +1663,7 @@ async function openSettings(focusKey) {
     if (info.paid && !keys[provider].key) { toast(`Cole a chave da ${info.name} ou escolha outra IA.`, 'bad'); return; }
     S.settings = await post('/api/settings', body);
     m.close(); toast('Configurações salvas.', 'ok');
-    if (S.view === 'home') showHome();
+    if (S.view === 'home') showHome(); else if (S.view === 'dash') showDash();
   };
   if (focusKey) setTimeout(() => $('#kKey', el).focus(), 60);
 }
@@ -1476,6 +1673,6 @@ async function openSettings(focusKey) {
   try {
     [S.meta, S.settings] = await Promise.all([api('/api/meta'), api('/api/settings')]);
   } catch (e) { document.body.innerHTML = `<p style="padding:40px">${esc(e.message)}</p>`; return; }
-  showHome();
+  showDash();
   setTimeout(autoCheckUpdate, 4000);
 })();
