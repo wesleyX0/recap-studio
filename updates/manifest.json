@@ -1,8 +1,13 @@
 {
-  "version": "2.11.0",
+  "version": "2.12.0",
   "notes": [
-    "Novo Painel com seus números: vídeos feitos, horas economizadas, vídeos por semana e próximas postagens",
-    "Nova aba Postagens: conecte canais do YouTube e do TikTok e agende vídeos e Shorts"
+    "Criar Short: pega o momento mais forte do capítulo e monta um vertical de até 1 minuto no CapCut",
+    "Gancho no começo, 'Anteriormente' e final pedindo inscrição, escritos pela IA",
+    "Escolha a duração do vídeo, veja o tempo estimado e ajuste a velocidade da voz",
+    "Tremor e som de impacto nas cenas fortes",
+    "Compilação: junta vários capítulos num vídeo longo",
+    "Versão em outro idioma com um clique",
+    "Boas-vindas guiada pra quem abre o app pela primeira vez"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -12,7 +17,7 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "a3b8bc5e0857815d9d945cf8d47eb4d1c4831f7c90e3fa6cef64a31fee53b952"
+      "sha256": "f674f2f8a1d04f1c9e290a424260062dcb0f9f59af7809b579726a5d515d0245"
     },
     {
       "path": "backend/core/__init__.py",
@@ -87,7 +92,7 @@
     {
       "path": "backend/core/capcut.py",
       "url": "../backend/core/capcut.py",
-      "sha256": "9561fe07d74a21cd68e4b63739e95fd845c1ac5dafde772fbe5485ee9b40e14f"
+      "sha256": "fe8f50507939e8cdfc6be1e450871c6f6e772a34b26476b4149c005d1212d33f"
     },
     {
       "path": "backend/core/ff.py",
@@ -127,12 +132,12 @@
     {
       "path": "backend/core/script_ai.py",
       "url": "../backend/core/script_ai.py",
-      "sha256": "18406348f60842a83fa32882e2150a9a034b6dca7478e1e925862ac2eadff704"
+      "sha256": "3b519efe050007ea269abf9a9efd8d5f21489c5676736d6a7566479e220450e2"
     },
     {
       "path": "backend/core/tts.py",
       "url": "../backend/core/tts.py",
-      "sha256": "8e9eb205a181a78f3290b7b9cbcf44538f0297d19f61d0d6ca3d3bf84ce0ccb2"
+      "sha256": "251dd31e2854ef6484e098ba6de5b7da9bae190cce5a080356068b0cb7d8511f"
     },
     {
       "path": "backend/core/webart.py",
@@ -142,12 +147,12 @@
     {
       "path": "backend/static/app.css",
       "url": "../backend/static/app.css",
-      "sha256": "2c9a68a2c883dcc54dda20037a99b9fbd210e72f0488d8702de422b149e100f1"
+      "sha256": "a42cacc8dfc283bc6c18122a3471a148ab87340983be9edd99ccf7b2ae4d8462"
     },
     {
       "path": "backend/static/app.js",
       "url": "../backend/static/app.js",
-      "sha256": "9887175488b83ff3a97181148a873cc1526bc5883df6da1ecc0bf8f56105fe06"
+      "sha256": "3e8148bc7881129445bc07436b565e9f54a2cfa2d404fb2c7cc581e84daf5590"
     },
     {
       "path": "backend/static/icon.png",
@@ -177,7 +182,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "bfb0cd0ea07d5eef0db75bd2ceec25b14471af08848000b4f36a14a337d39f8f"
+      "sha256": "44d02b3bf0a6b0a9cf1bbea17858bf7a26e8a13bb1a5fddbf11b28545fe04170"
     },
     {
       "path": "app/preload.js",

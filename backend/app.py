@@ -26,7 +26,7 @@ from PIL import Image
 
 from core import capcut, importer, panels, promo, providers, publish, render, script_ai, tts, webart
 
-VERSION = "2.11.0"
+VERSION = "2.12.0"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
@@ -59,7 +59,8 @@ DEFAULT_PROJECT = {
     "effects_allowed": ["push_in", "pull_back", "pan_down", "pan_lr", "reveal_tb"],
     "export": {"aspect": "16:9", "height": 1080, "fps": 30, "captions": False,
                "caption_pos": "bottom", "background": "blur", "blur": 40,
-               "watermark": "", "gap": 0.25, "silent_dur": 2.5, "music": "", "music_vol": 0.12, "sfx": "algumas", "sfx_vol": 0.35},
+               "watermark": "", "gap": 0.25, "silent_dur": 2.5, "music": "", "music_vol": 0.12, "sfx": "algumas", "sfx_vol": 0.35, "shake": True},
+    "extras": {"hook": True, "prev": True, "end": True}, "target_min": 0,
     "scenes": [],
 }
 
@@ -186,15 +187,23 @@ def resolve_music(val: str, seed: str = "") -> str | None:
     return val if Path(val).is_file() else None
 
 
-def sfx_plan(mode: str, n_scenes: int, vol: float) -> list:
+def sfx_plan(mode: str, n_scenes: int, vol: float, impacts: list[int] | None = None) -> list:
+    """impacts: índices das cenas com tremor (som de impacto no começo delas)."""
+    imp = ASSETS / "sfx" / "impacto.m4a"
+    plan = []
+    for i in sorted(set(impacts or [])):
+        plan.append(("start" if i == 0 else i - 1, imp, min(1.0, max(vol, 0.3) * 1.5), 0.0))
     if mode in ("", "nenhum", None):
-        return []
+        return sorted(plan, key=lambda e: -1 if e[0] == "start" else e[0])
     whoosh = [ASSETS / "sfx" / f"whoosh{k}.m4a" for k in (1, 2, 3)]
-    plan = [("start", ASSETS / "sfx" / "impacto.m4a", min(1.0, vol * 1.6), 0.0)]
+    if 0 not in (impacts or []):
+        plan.append(("start", imp, min(1.0, vol * 1.6), 0.0))
     step = 1 if mode == "todas" else 3
+    taken = {e[0] for e in plan}
     for i in range(step - 1, n_scenes - 1, step):
-        plan.append((i, whoosh[(i // step) % 3], vol, 0.55))
-    return plan
+        if i not in taken:
+            plan.append((i, whoosh[(i // step) % 3], vol, 0.55))
+    return sorted(plan, key=lambda e: -1 if e[0] == "start" else e[0])
 
 
 @app.get("/api/music")
@@ -527,6 +536,18 @@ def update_project(slug: str, body: dict):
             p["export"].update(body["export"])
         if "memory" in body:
             series_file(p["series"]).write_text(body["memory"], encoding="utf-8")
+        if "intro" in body and isinstance(body["intro"], dict):
+            cur_i = p.get("intro") or {}
+            for k in ("hook", "prev", "end"):
+                if k in body["intro"]:
+                    txt = (body["intro"][k] or "").strip()
+                    if txt != (cur_i.get(k) or {}).get("text"):
+                        cur_i[k] = {"text": txt, "audio": None, "dur": None}
+            p["intro"] = cur_i
+        if "extras" in body:
+            p["extras"] = body["extras"]
+        if "target_min" in body:
+            p["target_min"] = float(body["target_min"] or 0)
         if "names" in body:
             SERIES.mkdir(parents=True, exist_ok=True)
             names_file(p["series"]).write_text(body["names"], encoding="utf-8")
@@ -1043,7 +1064,7 @@ def reading_start(slug: str):
 @app.post("/api/projects/{slug}/script")
 def make_script(slug: str, body: dict):
     ids = set(body.get("ids") or [])
-    fields = {k: body[k] for k in ("lang", "style", "guidance", "restructure", "memory", "names") if k in body}
+    fields = {k: body[k] for k in ("lang", "style", "guidance", "restructure", "memory", "names", "extras", "target_min") if k in body}
     if fields:
         update_project(slug, fields)
 
@@ -1071,7 +1092,13 @@ def make_script(slug: str, body: dict):
             p = load(slug)
             mem_f = series_file(p["series"])
             memory = mem_f.read_text(encoding="utf-8") if mem_f.exists() else ""
+            prev_memory = memory
             todo = [(n, s) for n, s in enumerate(p["scenes"], 1) if s["id"] in todo_ids]
+            active = [s for s in p["scenes"] if not s.get("skip")]
+            words = 0
+            if float(p.get("target_min") or 0) > 0 and active:
+                per_scene = float(p["target_min"]) * 60 / len(active) - float(p["export"].get("gap", 0.25))
+                words = int(max(6, min(60, per_scene * 2.4)))   # ~2,4 palavras por segundo de narração
             batch = 70 if provider != "ollama" else 24
             previous = ""
             for b in range(0, len(todo), batch):
@@ -1085,7 +1112,7 @@ def make_script(slug: str, body: dict):
                         res = script_ai.write_script(provider, cfg, [(n, None) for n, _ in chunk],
                                                      p["lang"], p["style"], p["guidance"], memory, previous,
                                                      p.get("restructure", False), readings=readings, stop=stop,
-                                                     names=series_names(p["series"]))
+                                                     names=series_names(p["series"]), words=words)
                         break
                     except RuntimeError as e:
                         if "429" in str(e) and attempt < 2:
@@ -1117,6 +1144,29 @@ def make_script(slug: str, body: dict):
                 previous = "\n".join(res["lines"].get(n, "") for n, _ in chunk[-4:])
                 job["progress"] = base + (1 - base) * min(1.0, (b + len(chunk)) / len(todo))
                 mem_f.write_text(memory, encoding="utf-8")
+            # 3) abertura (gancho + anteriormente) e final, quando o capítulo todo foi escrito
+            on = p.get("extras") or {}
+            if any(on.get(k, True) for k in ("hook", "prev", "end")) and len(todo) >= len(active) * 0.6:
+                check_cancel(job)
+                job["message"] = "Escrevendo a abertura e o final..."
+                cur = load(slug)
+                lines = [(n, s.get("text", "")) for n, s in enumerate([s for s in cur["scenes"] if not s.get("skip")], 1)]
+                try:
+                    ext = script_ai.write_extras(provider, cfg, lines, cur["lang"],
+                                                 prev_memory if on.get("prev", True) else "", stop)
+                    with lock:
+                        cur = load(slug)
+                        old_i = cur.get("intro") or {}
+                        intro = {"hook_scene": ext["hook_scene"]}
+                        for k in ("hook", "prev", "end"):
+                            o = old_i.get(k) or {}
+                            intro[k] = o if o.get("text") == ext[k] else {"text": ext[k], "audio": None, "dur": None}
+                        cur["intro"] = intro
+                        save(slug, cur)
+                except script_ai.Cancelled:
+                    raise
+                except Exception as e:  # noqa: BLE001
+                    log_error("abertura_final", e)
         except script_ai.Cancelled:
             raise JobCancelled() from None
         return {"scenes": len(todo_ids)}
@@ -1139,7 +1189,24 @@ def make_tts(slug: str, body: dict):
         ad.mkdir(exist_ok=True)
         todo = [s for s in p["scenes"] if s.get("text", "").strip() and not s.get("skip")
                 and (not ids or s["id"] in ids) and (redo or not s.get("audio"))]
+        intro = p.get("intro") or {}
+        on = p.get("extras") or {}
+        xtodo = [k for k in ("hook", "prev", "end") if not ids and on.get(k, True) and (intro.get(k) or {}).get("text")
+                 and (redo or not (intro.get(k) or {}).get("audio"))]
+        for k in xtodo:
+            fa = ad / f"{k}_{uuid.uuid4().hex[:4]}.mp3"
+            mood = {"hook": "epico", "prev": "calmo", "end": "normal"}[k]
+            dr, dp, dv = tts.mood_adjust(mood) if p.get("mood_voice", True) else (0, 0, 0)
+            d = tts.synth(intro[k]["text"], p["voice"], fa, int(p.get("rate", 0)) + dr, int(p.get("pitch", 0)) + dp, dv)
+            with lock:
+                cur = load(slug)
+                ci = cur.setdefault("intro", {})
+                if (ci.get(k) or {}).get("text") == intro[k]["text"]:
+                    ci[k]["audio"], ci[k]["dur"] = fa.name, d
+                    save(slug, cur)
         if not todo:
+            if xtodo:
+                return {"done": len(xtodo)}
             raise RuntimeError("Todas as cenas com texto já têm narração.")
         done = 0
 
@@ -1337,7 +1404,9 @@ def export_capcut(slug: str, body: dict):
                 write_crop(slug, s)
             items.append({"image": str(img), "dur": s.get("dur") or ex["silent_dur"],
                           "audio": str(pdir(slug) / "audio" / s["audio"]) if s.get("audio") else None,
-                          "effect": s.get("effect") or "none", "text": s.get("text", "")})
+                          "effect": s.get("effect") or "none", "text": s.get("text", ""),
+                          "shake": bool(ex.get("shake", True)) and s.get("mood") == "impacto"})
+        items = add_extras(slug, p, rows, items)
         job["message"] = "Montando o projeto no CapCut..."
 
         def prog(x):
@@ -1349,7 +1418,8 @@ def export_capcut(slug: str, body: dict):
                                   background=ex.get("background", "blur"),
                                   blur={0: 0.0625, 1: 0.375, 2: 0.75}.get(min(2, int(ex.get("blur", 40)) // 30), 0.375),
                                   music=resolve_music(ex.get("music") or "", slug), music_vol=float(ex.get("music_vol", 0.12)),
-                                  sfx=sfx_plan(ex.get("sfx", "algumas"), len(items), float(ex.get("sfx_vol", 0.35))),
+                                  sfx=sfx_plan(ex.get("sfx", "algumas"), len(items), float(ex.get("sfx_vol", 0.35)),
+                                               [i for i, it in enumerate(items) if it.get("shake")]),
                                   progress=prog)
         res["kind"] = "capcut"
         with lock:
@@ -1359,6 +1429,252 @@ def export_capcut(slug: str, body: dict):
         stat_event("export", slug=slug, name=p.get("name", slug), series=p.get("series", ""),
                    dur=float(res.get("duration") or 0), scenes=len(items))
         return res
+    return {"job": start_job(work)}
+
+
+def add_extras(slug: str, p: dict, rows: list[dict], items: list[dict]) -> list[dict]:
+    """Coloca o gancho e o "anteriormente" no começo e o final pedindo inscrição no fim (se tiverem voz)."""
+    ex = p.get("intro") or {}
+    on = p.get("extras") or {}
+    ad = pdir(slug) / "audio"
+    sd = pdir(slug) / "scenes"
+    if not rows:
+        return items
+
+    def it(key, scene, effect):
+        e = ex.get(key) or {}
+        if not on.get(key, True) or not e.get("text") or not e.get("audio") or not (ad / e["audio"]).exists():
+            return None
+        return {"image": str(sd / f"{scene['id']}.jpg"), "audio": str(ad / e["audio"]), "dur": e.get("dur") or 3,
+                "effect": effect, "text": e["text"], "shake": key == "hook"}
+    hs = ex.get("hook_scene") or 0
+    hook_scene = rows[hs - 1] if 0 < hs <= len(rows) else rows[min(len(rows) - 1, len(rows) // 2)]
+    head = [x for x in (it("hook", hook_scene, "push_in"), it("prev", rows[0], "pan_down")) if x]
+    tail = [x for x in (it("end", rows[-1], "pull_back"),) if x]
+    return head + items + tail
+
+
+def chapter_items(slug: str, p: dict, extras=("hook", "prev", "end")) -> list[dict]:
+    ex = p["export"]
+    rows = [s for s in p["scenes"] if not s.get("skip")]
+    sd = pdir(slug) / "scenes"
+    items = []
+    for s in rows:
+        img = sd / f"{s['id']}.jpg"
+        if not img.exists():
+            write_crop(slug, s)
+        items.append({"image": str(img), "dur": s.get("dur") or ex["silent_dur"],
+                      "audio": str(pdir(slug) / "audio" / s["audio"]) if s.get("audio") else None,
+                      "effect": s.get("effect") or "none", "text": s.get("text", ""),
+                      "shake": bool(ex.get("shake", True)) and s.get("mood") == "impacto"})
+    if extras:
+        q = dict(p)
+        q["extras"] = {k: (k in extras) and (p.get("extras") or {}).get(k, True) for k in ("hook", "prev", "end")}
+        items = add_extras(slug, q, rows, items)
+    return items
+
+
+@app.post("/api/compilation")
+def compilation(body: dict):
+    slugs = [s for s in body.get("slugs", []) if (DATA / s / "project.json").exists()]
+    if len(slugs) < 2:
+        raise HTTPException(400, "Escolha pelo menos 2 capítulos.")
+
+    def work(job):
+        cfg = load_settings()
+        ps = [(s, load(s)) for s in slugs]
+        missing = [p["name"] for s, p in ps if not any(x.get("audio") for x in p["scenes"] if not x.get("skip"))]
+        if missing:
+            raise RuntimeError("Estes capítulos ainda não têm narração: " + ", ".join(missing))
+        items = []
+        for i, (s, p) in enumerate(ps):
+            check_cancel(job)
+            job["message"] = f"Juntando {p['name']} ({i + 1} de {len(ps)})..."
+            first, last = i == 0, i == len(ps) - 1
+            items += chapter_items(s, p, tuple(k for k, ok in (("hook", first), ("prev", first), ("end", last)) if ok))
+        ex = ps[0][1]["export"]
+        W, H = render.out_size(ex["aspect"], int(ex["height"]))
+        name = (body.get("name") or "").strip() or f"{ps[0][1].get('series') or ps[0][1]['name']} - compilação"
+        job["message"] = "Montando a compilação no CapCut..."
+        res = capcut.export_draft(drafts_dir=capcut_dir(cfg), name=name, items=items, W=W, H=H,
+                                  fps=int(ex.get("fps", 30)), gap=float(ex.get("gap", 0.25)),
+                                  captions=bool(ex.get("captions")), caption_pos=ex.get("caption_pos", "bottom"),
+                                  background=ex.get("background", "blur"),
+                                  music=resolve_music(ex.get("music") or "", "comp"), music_vol=float(ex.get("music_vol", 0.12)),
+                                  sfx=sfx_plan(ex.get("sfx", "algumas"), len(items), float(ex.get("sfx_vol", 0.35)),
+                                               [i for i, it in enumerate(items) if it.get("shake")]),
+                                  progress=lambda v: job.__setitem__("progress", v))
+        stat_event("export", slug="+".join(slugs), name=name, series=ps[0][1].get("series", ""),
+                   dur=float(res.get("duration") or 0), scenes=len(items), compilation=True)
+        return {**res, "chapters": len(ps)}
+    return {"job": start_job(work)}
+
+
+VOICE_DEFAULT = {"pt": "pt-BR-ThalitaMultilingualNeural", "en": "en-US-AndrewMultilingualNeural", "es": "es-MX-JorgeNeural"}
+
+
+@app.post("/api/projects/{slug}/clone_lang")
+def clone_lang(slug: str, body: dict):
+    lang = body.get("lang")
+    if lang not in LANG_NAMES_PY:
+        raise HTTPException(400, "Idioma inválido.")
+    src = load(slug)
+    if lang == src.get("lang"):
+        raise HTTPException(400, "O capítulo já está nesse idioma.")
+    cfg = load_settings()
+    if not ai_ready(cfg):
+        raise HTTPException(400, "Conecte uma IA em Configurações pra traduzir.")
+
+    def work(job):
+        job["message"] = "Copiando o capítulo..."
+        name = f"{src['name']} ({LANG_NAMES_PY[lang]})"
+        new = create_project({"name": name, "series": src.get("series", ""), "lang": lang})["slug"]
+        d0, d1 = pdir(slug), pdir(new)
+        for sub in ("pages", "scenes", "tiles"):
+            if (d0 / sub).exists():
+                shutil.rmtree(d1 / sub, ignore_errors=True)
+                shutil.copytree(d0 / sub, d1 / sub)
+        for f in d0.iterdir():
+            if f.is_file() and f.name != "project.json":
+                shutil.copy2(f, d1 / f.name)
+        p = json.loads(json.dumps(src))
+        p.update(name=name, lang=lang, voice=body.get("voice") or VOICE_DEFAULT[lang], last_export=None)
+        p.pop("intro", None)
+        for s in p["scenes"]:
+            s["audio"], s["dur"] = None, None
+        texts = {i: s["text"] for i, s in enumerate(p["scenes"]) if (s.get("text") or "").strip()}
+        intro = src.get("intro") or {}
+        for k, off in (("hook", 100001), ("prev", 100002), ("end", 100003)):
+            if (intro.get(k) or {}).get("text"):
+                texts[off] = intro[k]["text"]
+        stop = lambda: bool(job.get("cancel"))  # noqa: E731
+        keys = list(texts)
+        done = {}
+        for b in range(0, len(keys), 60):
+            check_cancel(job)
+            job["message"] = f"Traduzindo... {b} de {len(keys)}"
+            job["progress"] = 0.1 + 0.5 * b / max(1, len(keys))
+            part = {k: texts[k] for k in keys[b:b + 60]}
+            got = script_ai.translate(cfg.get("provider", "gemini"), cfg, part, lang, stop)
+            if len(got) < len(part) * 0.7:
+                got.update(script_ai.translate(cfg.get("provider", "gemini"), cfg, {k: v for k, v in part.items() if k not in got}, lang, stop))
+            done.update(got)
+        if len(done) < len(texts) * 0.7:
+            shutil.rmtree(d1, ignore_errors=True)
+            raise RuntimeError("A IA não conseguiu traduzir o roteiro. Tente de novo.")
+        for i, s in enumerate(p["scenes"]):
+            if i in done:
+                s["text"] = done[i]
+        p["intro"] = {"hook_scene": intro.get("hook_scene", 0)}
+        for k, off in (("hook", 100001), ("prev", 100002), ("end", 100003)):
+            if off in done:
+                p["intro"][k] = {"text": done[off], "audio": None, "dur": None}
+        with lock:
+            save(new, p)
+        if body.get("narrate", True):
+            job["message"] = "Narrando no novo idioma..."
+            r = _wait(make_tts(new, {})["job"], job, "Narração", 0.6, 0.4)
+        return {"slug": new, "name": name}
+    return {"job": start_job(work)}
+
+
+LANG_NAMES_PY = {"pt": "Português", "en": "Inglês", "es": "Espanhol"}
+
+
+SHORT_MAX = 58.0
+
+
+def _short_window(rows: list[dict], gap: float, want: tuple[float, float] = (35, 52)) -> tuple[int, int]:
+    """Sem IA: o trecho com mais cenas fortes (épicas/tensas) que caiba no tempo."""
+    strong = {"epico", "tenso", "misterio"}
+    best, best_score = (0, 0), -1.0
+    for i in range(len(rows)):
+        t, score = 0.0, 0.0
+        for k in range(i, len(rows)):
+            t += (rows[k].get("dur") or 3) + gap
+            if t > want[1]:
+                break
+            score += 1.5 if rows[k].get("mood") in strong else 1.0
+            if t >= want[0] and score > best_score:
+                best, best_score = (i, k), score
+    if best_score < 0:                      # capítulo curto: pega do começo até caber
+        t, k = 0.0, 0
+        while k < len(rows) and t + (rows[k].get("dur") or 3) + gap <= want[1]:
+            t += (rows[k].get("dur") or 3) + gap
+            k += 1
+        best = (0, max(0, k - 1))
+    return best
+
+
+@app.post("/api/projects/{slug}/short")
+def make_short(slug: str, body: dict):
+    def work(job):
+        cfg = load_settings()
+        p = load(slug)
+        ex = p["export"]
+        gap = float(ex.get("gap", 0.25))
+        rows = [s for s in p["scenes"] if not s.get("skip") and s.get("text") and s.get("audio")]
+        if len(rows) < 3:
+            raise RuntimeError("Narre o capítulo primeiro: o Short usa as falas e a voz que já estão prontas.")
+        job["message"] = "Escolhendo o melhor momento..."
+        hook = cta = ""
+        a, b = _short_window(rows, gap)
+        if ai_ready(cfg):
+            try:
+                r = script_ai.pick_short(cfg.get("provider", "gemini"), cfg,
+                                         [(i + 1, s["text"], float(s.get("dur") or 3)) for i, s in enumerate(rows)],
+                                         p["lang"], lambda: bool(job.get("cancel")))
+                ia, ib = r["start"] - 1, r["end"] - 1
+                if 0 <= ia <= ib < len(rows):
+                    tot = sum((rows[k].get("dur") or 3) + gap for k in range(ia, ib + 1))
+                    while tot > SHORT_MAX - 8 and ib > ia:          # garante espaço pro gancho e o final
+                        tot -= (rows[ib].get("dur") or 3) + gap
+                        ib -= 1
+                    if tot >= 15:
+                        a, b = ia, ib
+                hook, cta = r["hook"], r["cta"]
+            except script_ai.Cancelled:
+                raise JobCancelled() from None
+            except Exception as e:  # noqa: BLE001
+                log_error("short_ia", e)
+        L = p["lang"]
+        hook = hook or {"pt": "Ninguém esperava o que ele fez nesse capítulo...", "es": "Nadie esperaba lo que hizo en este capítulo...",
+                        "en": "Nobody expected what he did in this chapter..."}.get(L, "")
+        cta = cta or {"pt": "Veja o capítulo completo no canal!", "es": "¡Mira el capítulo completo en el canal!",
+                      "en": "Watch the full chapter on the channel!"}.get(L, "")
+        check_cancel(job)
+        job["message"] = "Narrando o gancho e o final..."
+        ad = pdir(slug) / "audio"
+        ad.mkdir(exist_ok=True)
+        extra = {}
+        for key, text in (("hook", hook), ("cta", cta)):
+            fa = ad / f"short_{key}_{uuid.uuid4().hex[:4]}.mp3"
+            dr, dp, dv = tts.mood_adjust("epico") if key == "hook" else (0, 0, 0)
+            extra[key] = (fa, tts.synth(text, p["voice"], fa, int(p.get("rate", 0)) + dr, int(p.get("pitch", 0)) + dp, dv), text)
+        sd = pdir(slug) / "scenes"
+        chosen = rows[a:b + 1]
+
+        def img(s):
+            f = sd / f"{s['id']}.jpg"
+            if not f.exists():
+                write_crop(slug, s)
+            return str(f)
+        effects = ["push_in", "pan_down", "pull_back", "pan_up"]
+        items = [{"image": img(chosen[0]), "audio": str(extra["hook"][0]), "dur": extra["hook"][1], "effect": "push_in", "text": extra["hook"][2]}]
+        for i, s in enumerate(chosen):
+            items.append({"image": img(s), "audio": str(ad / s["audio"]), "dur": s.get("dur") or 3,
+                          "effect": s.get("effect") or effects[i % 4], "text": s.get("text", "")})
+        items.append({"image": img(chosen[-1]), "audio": str(extra["cta"][0]), "dur": extra["cta"][1], "effect": "pull_back", "text": extra["cta"][2]})
+        job["message"] = "Montando o Short no CapCut..."
+        W, H = render.out_size("9:16", int(ex.get("height", 1080)))
+        res = capcut.export_draft(drafts_dir=capcut_dir(cfg), name=f"{p['name']} - Short", items=items, W=W, H=H,
+                                  fps=int(ex.get("fps", 30)), gap=0.15, captions=bool(body.get("captions", ex.get("captions"))),
+                                  caption_pos="middle", background="blur",
+                                  music=resolve_music(ex.get("music") or "", slug), music_vol=float(ex.get("music_vol", 0.12)),
+                                  sfx=sfx_plan("todas" if ex.get("sfx", "algumas") != "nenhum" else "nenhum", len(items), float(ex.get("sfx_vol", 0.35))),
+                                  progress=lambda v: job.__setitem__("progress", 0.3 + v * 0.7))
+        stat_event("short", slug=slug, name=p.get("name", slug), dur=float(res.get("duration") or 0))
+        return {**res, "scenes": len(chosen), "hook": hook, "cta": cta}
     return {"job": start_job(work)}
 
 

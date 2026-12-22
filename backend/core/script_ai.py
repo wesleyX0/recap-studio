@@ -454,7 +454,7 @@ def merge_names(text: str, found) -> str:
 def write_script(provider: str, cfg: dict, scenes: list, lang: str,
                  style: str, guidance: str, memory: str, previous: str = "",
                  restructure: bool = False, readings: dict | None = None, stop=None,
-                 names: str = "") -> dict:
+                 names: str = "", words: int = 0) -> dict:
     """Recebe [(numero_da_cena, imagem)] e devolve {"lines": {num: texto}, "memory": str}.
     Com readings ({num: texto lido}), escreve só a partir do texto: bem mais rápido."""
     L = lang if lang in PROMPTS else "en"
@@ -468,10 +468,14 @@ def write_script(provider: str, cfg: dict, scenes: list, lang: str,
     if guidance.strip():
         rules += {"pt": "\nInstruções extras do criador: ", "es": "\nInstrucciones extra: ",
                   "en": "\nExtra instructions: "}[L] + guidance.strip()
+    if words:
+        rules += "\n" + {"pt": f"TAMANHO: escreva frases com cerca de {words} palavras cada (o vídeo tem uma duração escolhida).",
+                          "es": f"TAMAÑO: escribe líneas de unas {words} palabras cada una.",
+                          "en": f"LENGTH: write lines of about {words} words each."}[L]
     rules += "\n" + CHARS_RULE[L]
-    rules += "\n" + {"pt": 'Em "mood" diga o clima da cena para a voz do narrador: normal, calmo, tenso, epico, triste, engracado ou misterio.',
-                      "es": 'En "mood" indica el clima de la escena para la voz: normal, calmo, tenso, epico, triste, engracado o misterio.',
-                      "en": 'In "mood" give the scene mood for the narrator voice: normal, calmo, tenso, epico, triste, engracado or misterio.'}[L]
+    rules += "\n" + {"pt": 'Em "mood" diga o clima da cena para a voz do narrador: normal, calmo, tenso, epico, triste, engracado, misterio ou impacto (golpe forte, explosão, revelação chocante).',
+                      "es": 'En "mood" indica el clima de la escena para la voz: normal, calmo, tenso, epico, triste, engracado, misterio o impacto (golpe, explosión, revelación).',
+                      "en": 'In "mood" give the scene mood for the narrator voice: normal, calmo, tenso, epico, triste, engracado, misterio or impacto (big hit, explosion, shocking reveal).'}[L]
     parts: list[dict] = [{"text": rules}]
     fixed = parse_names(names)
     if fixed:
@@ -706,3 +710,76 @@ def ollama_on_gpu(url: str) -> bool | None:
         return any(int(m.get("size_vram") or 0) > 0 for m in models)
     except Exception:  # noqa: BLE001
         return None
+
+
+SHORT_PROMPT = {
+    "pt": """Você edita SHORTS (vídeo vertical de até 60 segundos) a partir da narração de um recap de manhwa.
+Abaixo estão as falas do capítulo, numeradas, com a duração de cada uma em segundos.
+Escolha UM trecho seguido (de "start" até "end") que seja o momento mais forte e chamativo
+(luta, revelação, virada, humilhação, poder escondido), que se entenda sozinho e que some entre 35 e 52 segundos.
+Escreva também:
+- "hook": uma frase curta (até 12 palavras) pra abrir o Short e prender quem está rolando a tela, em português do Brasil.
+- "cta": uma frase curta (até 12 palavras) pro final, chamando pra ver o vídeo completo no canal.
+Responda só com JSON: {"start": N, "end": N, "hook": "...", "cta": "..."}""",
+    "es": """Editas SHORTS (video vertical de hasta 60 s) a partir de la narración de un recap de manhwa.
+Elige UN tramo seguido ("start" a "end") con el momento más fuerte, que se entienda solo y sume entre 35 y 52 segundos.
+"hook": frase corta (máx. 12 palabras) para abrir. "cta": frase corta para el final invitando a ver el video completo en el canal.
+Responde solo JSON: {"start": N, "end": N, "hook": "...", "cta": "..."}""",
+    "en": """You edit SHORTS (vertical video up to 60 s) from a manhwa recap narration.
+Pick ONE continuous stretch ("start" to "end") with the strongest moment, understandable on its own, totaling 35-52 seconds.
+"hook": a short opening line (max 12 words). "cta": a short closing line inviting viewers to watch the full video on the channel.
+Return JSON only: {"start": N, "end": N, "hook": "...", "cta": "..."}""",
+}
+
+
+def pick_short(provider: str, cfg: dict, lines: list[tuple[int, str, float]], lang: str, stop=None) -> dict:
+    """lines: [(n, texto, duração)]. Devolve {"start", "end", "hook", "cta"}."""
+    L = lang if lang in SHORT_PROMPT else "en"
+    body = "\n".join(f"{n}. ({d:.1f}s) {t}" for n, t, d in lines)
+    out = ask(provider, cfg, [{"text": SHORT_PROMPT[L]}, {"text": body}], L, stop, temperature=0.5)
+    if not isinstance(out, dict):
+        raise RuntimeError("A IA não escolheu o trecho do Short.")
+    return {"start": _num(out.get("start", 0)), "end": _num(out.get("end", 0)),
+            "hook": clean_line(out.get("hook", "")), "cta": clean_line(out.get("cta", ""))}
+
+
+EXTRAS_PROMPT = {
+    "pt": """Você escreve a ABERTURA e o FINAL da narração de um vídeo de recap de manhwa no YouTube, em português do Brasil.
+Abaixo está a narração do capítulo (cenas numeradas){prev_note}.
+Devolva JSON com:
+- "hook": UM gancho de abertura de 1 ou 2 frases (até 25 palavras) que prenda quem acabou de abrir o vídeo, sem contar o final do capítulo. Ex.: "Ele era o caçador mais fraco do mundo... até o dia em que entrou na masmorra errada."
+- "hook_scene": o número da cena mais impactante pra mostrar durante o gancho.
+- "previously": {prev_rule}
+- "ending": UMA ou DUAS frases (até 30 palavras) fechando o vídeo: um gancho pro próximo capítulo e um pedido natural pra se inscrever e deixar o like.
+Responda só com o JSON.""",
+    "es": """Escribes la APERTURA y el FINAL de un video recap de manhwa en YouTube, en español.
+Abajo está la narración del capítulo{prev_note}. Devuelve JSON con "hook" (gancho inicial, máx. 25 palabras, sin revelar el final),
+"hook_scene" (número de la escena más impactante), "previously" ({prev_rule}) y "ending" (1-2 frases: gancho para el próximo capítulo y pedir suscripción y like).""",
+    "en": """You write the OPENING and the ENDING of a manhwa recap video narration on YouTube, in English.
+Below is the chapter narration{prev_note}. Return JSON with "hook" (opening hook, max 25 words, no spoilers of the ending),
+"hook_scene" (number of the most striking scene), "previously" ({prev_rule}) and "ending" (1-2 sentences: tease the next chapter and ask to subscribe and like).""",
+}
+
+
+def write_extras(provider: str, cfg: dict, lines: list[tuple[int, str]], lang: str, prev_memory: str, stop=None) -> dict:
+    L = lang if lang in EXTRAS_PROMPT else "en"
+    has_prev = bool(prev_memory.strip())
+    prev_note = {"pt": " e o que aconteceu nos capítulos anteriores", "es": " y lo que pasó antes", "en": " and what happened before"}[L] if has_prev else ""
+    prev_rule = ({"pt": "um resumo de 2 ou 3 frases (até 45 palavras) do que aconteceu ANTES deste capítulo, começando com \"Anteriormente\"",
+                  "es": "resumen de 2-3 frases de lo que pasó ANTES, empezando con \"Anteriormente\"",
+                  "en": "a 2-3 sentence summary of what happened BEFORE this chapter, starting with \"Previously\""}[L]
+                 if has_prev else {"pt": "texto vazio", "es": "texto vacío", "en": "empty string"}[L])
+    parts = [{"text": EXTRAS_PROMPT[L].format(prev_note=prev_note, prev_rule=prev_rule)}]
+    if has_prev:
+        parts.append({"text": {"pt": "CAPÍTULOS ANTERIORES:\n", "es": "ANTES:\n", "en": "BEFORE:\n"}[L] + prev_memory.strip()})
+    parts.append({"text": "\n".join(f"CENA {n}: {t}" for n, t in lines if t)})
+    out = ask(provider, cfg, parts, L, stop, temperature=0.8)
+    if not isinstance(out, dict):
+        raise RuntimeError("A IA não escreveu a abertura e o final.")
+    try:
+        hs = _num(out.get("hook_scene", 0))
+    except (TypeError, ValueError):
+        hs = 0
+    return {"hook": clean_line(out.get("hook", "")), "hook_scene": hs,
+            "prev": clean_line(out.get("previously", "") or out.get("anteriormente", "")) if has_prev else "",
+            "end": clean_line(out.get("ending", "") or out.get("final", ""))}

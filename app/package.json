@@ -1,7 +1,7 @@
 {
   "name": "recap-studio",
   "productName": "Recap Studio",
-  "version": "2.11.0",
+  "version": "2.12.0",
   "description": "Crie vídeos de recap de manhwa com IA, no seu PC.",
   "main": "main.js",
   "author": "Recap Studio",

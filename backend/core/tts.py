@@ -27,7 +27,7 @@ def list_voices(lang: str | None = None) -> list[dict]:
 
 # ajuste de voz por clima da cena: (velocidade %, tom Hz, volume %)
 MOODS = {"calmo": (-4, -1, 0), "tenso": (-6, -3, 0), "epico": (5, 1, 8), "triste": (-12, -4, -5),
-         "engracado": (6, 3, 0), "misterio": (-8, -2, -3), "normal": (0, 0, 0)}
+         "engracado": (6, 3, 0), "misterio": (-8, -2, -3), "impacto": (3, -1, 10), "normal": (0, 0, 0)}
 
 
 def mood_adjust(mood: str) -> tuple[int, int, int]:

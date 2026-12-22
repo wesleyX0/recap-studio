@@ -53,7 +53,7 @@ PAN_SPEED = 0.05
 ZOOM_AMOUNT = 0.07          # zoom total ao longo da cena (7%)
 
 
-def motion(effect: str, pw: int, ph: int, W: int, H: int, dur: int) -> tuple[dict, list[dict]]:
+def motion(effect: str, pw: int, ph: int, W: int, H: int, dur: int, shake: bool = False) -> tuple[dict, list[dict]]:
     """Devolve (clip inicial, keyframes). Movimento lento e suave, do começo ao fim da cena."""
     secs = max(0.5, dur / SEC)
     fit = min(W / pw, H / ph)              # escala 1.0 do CapCut = imagem inteira na tela
@@ -109,6 +109,19 @@ def motion(effect: str, pw: int, ph: int, W: int, H: int, dur: int) -> tuple[dic
         kfs.append(_kf_list("KFTypePositionX", [(0, x0), (end, x1)]))
     if y0 != y1:
         kfs.append(_kf_list("KFTypePositionY", [(0, y0), (end, y1)]))
+    if shake:
+        # tremor curto no começo da cena (impacto), depois segue o movimento normal
+        kfs = [k for k in kfs if k["property_type"] not in ("KFTypePositionX", "KFTypePositionY", "KFTypeScaleX", "KFTypeScaleY")]
+        lin = lambda a, b, tt: a + (b - a) * tt / end  # noqa: E731
+        jit = [(0.0, 0.0), (0.035, -0.028), (0.07, 0.024), (0.11, -0.018), (0.15, 0.014), (0.2, -0.009), (0.26, 0.005), (0.34, 0.0)]
+        jity = [(0.0, 0.0), (0.035, 0.022), (0.07, -0.026), (0.11, 0.017), (0.15, -0.012), (0.2, 0.008), (0.26, -0.004), (0.34, 0.0)]
+        px = [(int(tt * SEC), lin(x0, x1, tt * SEC) + d) for tt, d in jit if tt * SEC < end] + [(end, x1)]
+        py = [(int(tt * SEC), lin(y0, y1, tt * SEC) + d) for tt, d in jity if tt * SEC < end] + [(end, y1)]
+        punch = s0 * 1.08
+        ps = [(0, punch), (int(min(end * 0.5, 0.3 * SEC)), lin(s0, s1, 0.3 * SEC)), (end, s1)]
+        kfs += [_kf_list("KFTypePositionX", px), _kf_list("KFTypePositionY", py),
+                _kf_list("KFTypeScaleX", ps), _kf_list("KFTypeScaleY", ps)]
+        s0 = punch
     clip = {"alpha": 1.0, "flip": {"horizontal": False, "vertical": False}, "rotation": 0.0,
             "scale": {"x": s0, "y": s0}, "transform": {"x": x0, "y": y0}}
     return clip, kfs
@@ -231,7 +244,7 @@ def export_draft(*, drafts_dir: str, name: str, items: list[dict], W: int, H: in
             cv = {"id": _hex(), "type": "canvas_blur", "blur": float(blur), "color": "#00000000", "source_platform": 0}
             mats["canvases"].append(cv)
             refs.append(cv["id"])
-        clip, kfs = motion(it.get("effect") or "none", pw, ph, W, H, seg_dur)
+        clip, kfs = motion(it.get("effect") or "none", pw, ph, W, H, seg_dur, shake=bool(it.get("shake")))
         v_segs.append(_segment(photo["id"], t, seg_dur, refs, 0, clip, kfs))
 
         if it.get("audio"):

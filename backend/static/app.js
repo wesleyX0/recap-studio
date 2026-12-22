@@ -197,6 +197,62 @@ function renderJob() {
   updateToolbarState();
 }
 
+/* ============================================================ primeiro uso */
+function onboarding() {
+  let step = 0;
+  const m = modal({ title: 'Bem-vindo ao Recap Studio', sub: 'Vamos deixar tudo pronto em 1 minuto', ic: 'sparkles', cls: 'wide onb',
+    body: '<div class="mbody" id="obBody"></div>',
+    foot: `<div class="dots" id="obDots"></div><div class="grow"></div><button class="btn ghost" id="obSkip">Pular</button><button class="btn" id="obBack">Voltar</button><button class="btn primary" id="obNext">Próximo</button>`,
+    onClose: () => localStorage.setItem('onboarded', '1') });
+  const el = m.el, body = $('#obBody', el);
+  const steps = [
+    () => `<div class="onb-hero"><h2>Do capítulo ao vídeo, sem editar na mão</h2><p>Você joga as páginas do manhwa e o app faz o resto.</p></div>
+      <div class="onb-steps">${[['upload', 'Importe', 'Imagens, pasta, ZIP, CBZ ou PDF. Pode ser vários capítulos de uma vez.'], ['scissors', 'Corte', 'Os quadros são encontrados sozinhos.'], ['sparkles', 'Roteiro e voz', 'A IA lê os quadros, escreve a narração e a voz lê cada cena.'], ['export', 'CapCut e postagem', 'O projeto abre pronto no CapCut, e você agenda no YouTube e no TikTok.']].map(([ic, t, d], i) => `<div class="onb-step"><div class="tic">${icon(ic)}</div><b>${i + 1}. ${t}</b><span>${d}</span></div>`).join('')}</div>`,
+    () => `<div class="onb-hero"><h2>Escolha as cores do app</h2><p>Dá pra trocar depois em Configurações.</p></div>
+      <div class="themes" id="obThemes">${THEMES.map(([id, name, bg, ac]) => `<div class="theme ${document.documentElement.dataset.theme === id ? 'on' : ''}" data-t="${id}"><div class="sw" style="background:${id.startsWith('dark') ? '#0D0F14' : '#F5F6F8'}"><i style="background:${id.startsWith('dark') ? '#fff' : '#1B2130'}"></i><em style="background:${ac}"></em><b style="background:${ac}"></b></div><span>${name}</span></div>`).join('')}</div>`,
+    () => `<div class="onb-hero"><h2>Conecte a IA que escreve os roteiros</h2><p>O Gemini do Google é grátis e é o mais rápido. Se preferir, use uma IA no seu PC, sem internet.</p></div>
+      <div class="field"><label>Chave grátis do Gemini</label><div class="keybox"><input class="input" id="obKey" type="password" placeholder="Cole aqui (começa com AIza...)" value="${esc((S.settings && S.settings.gemini_key) || '')}"><button class="btn" id="obTest" style="flex:none">Testar</button></div>
+        <div class="testmsg" id="obMsg"></div>
+        <div class="hint"><a href="#" class="link" id="obGet">Criar a chave grátis</a> → entre com sua conta Google → "Create API key" → copie e cole aqui.</div></div>
+      <div class="onb-or"><span>ou</span></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="obOll">${icon('cpu')} Usar IA no meu PC (Ollama)</button><button class="btn" id="obMore">${icon('key')} ChatGPT, Claude e outras</button></div>`,
+    () => `<div class="onb-hero"><h2>Tudo pronto!</h2><p>Comece pelo seu primeiro capítulo. Se já tiver vários baixados, use "Vários capítulos".</p></div>
+      <div class="onb-final"><button class="btn primary lg" id="obNew">${icon('plus')} Novo capítulo</button><button class="btn lg" id="obBatch">${icon('layers')} Vários capítulos</button></div>`,
+  ];
+  const render = () => {
+    body.innerHTML = steps[step]();
+    $('#obDots', el).innerHTML = steps.map((_, i) => `<i class="${i === step ? 'on' : ''}"></i>`).join('');
+    $('#obBack', el).style.visibility = step ? 'visible' : 'hidden';
+    $('#obNext', el).style.display = step === steps.length - 1 ? 'none' : '';
+    $('#obSkip', el).style.display = step === steps.length - 1 ? 'none' : '';
+    $$('#obThemes .theme', body).forEach(t => t.onclick = () => { applyTheme(t.dataset.t); $$('#obThemes .theme', body).forEach(x => x.classList.toggle('on', x === t)); });
+    if ($('#obGet', body)) {
+      $('#obGet', body).onclick = e => { e.preventDefault(); const u = 'https://aistudio.google.com/apikey'; D ? D.openExternal(u) : window.open(u); };
+      $('#obTest', body).onclick = async () => {
+        const msg = $('#obMsg', body), key = $('#obKey', body).value.trim();
+        if (!key) { msg.className = 'testmsg bad'; msg.innerHTML = `${icon('alert', 'sm')} Cole a chave primeiro.`; return; }
+        msg.className = 'testmsg'; msg.innerHTML = '<div class="spin"></div> Testando...';
+        const r = await post('/api/settings/test', { provider: 'gemini', gemini_key: key });
+        msg.className = 'testmsg ' + (r.ok ? 'ok' : 'bad'); msg.innerHTML = `${icon(r.ok ? 'check' : 'alert', 'sm')} ${esc(r.message)}`;
+        if (r.ok) S.settings = await post('/api/settings', { provider: 'gemini', gemini_key: key });
+      };
+      $('#obOll', body).onclick = async () => { if (await setupOllama(() => { })) { step++; render(); } };
+      $('#obMore', body).onclick = () => { m.close(); openSettings(); };
+    }
+    if ($('#obNew', body)) { $('#obNew', body).onclick = () => { m.close(); newChapter(); }; $('#obBatch', body).onclick = () => { m.close(); batchDialog([]); }; }
+  };
+  $('#obNext', el).onclick = async () => {
+    if (step === 2) {
+      const key = $('#obKey', body).value.trim();
+      if (key && key !== S.settings.gemini_key) S.settings = await post('/api/settings', { provider: 'gemini', gemini_key: key });
+    }
+    step = Math.min(steps.length - 1, step + 1); render();
+  };
+  $('#obBack', el).onclick = () => { step = Math.max(0, step - 1); render(); };
+  $('#obSkip', el).onclick = () => m.close();
+  render();
+}
+
 /* ============================================================ painel */
 const fmtNum = n => Number(n).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
 const fmtWhen = t => new Date(t * 1000).toLocaleString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -409,7 +465,7 @@ async function showHome() {
       </div></div>`;
   } else {
     root.innerHTML = `${banner}<div class="home-head"><div class="grow"><h1>Seus capítulos</h1><p>${list.length} ${list.length === 1 ? 'capítulo' : 'capítulos'} · salvos em ${esc(S.settings?.data_dir || '')}</p></div>
-      <button class="btn" id="bFolder">${icon('folder')} Abrir pasta</button><button class="btn" id="bBatch">${icon('layers')} Vários capítulos</button><button class="btn primary" id="bNew">${icon('plus')} Novo capítulo</button></div>
+      <button class="btn" id="bFolder">${icon('folder')} Abrir pasta</button><button class="btn" id="bComp">${icon('film')} Compilação</button><button class="btn" id="bBatch">${icon('layers')} Vários capítulos</button><button class="btn primary" id="bNew">${icon('plus')} Novo capítulo</button></div>
       <div class="grid"></div>`;
     const grid = $('.grid', root);
     grid.appendChild(Object.assign(html(`<div class="card new"><div><div class="plus">${icon('plus', 'lg')}</div>Novo capítulo</div></div>`), { onclick: newChapter }));
@@ -428,6 +484,7 @@ async function showHome() {
         menu(e.currentTarget, [
           { label: 'Abrir', icon: 'folder', fn: () => openProject(p.slug) },
           { label: 'Mostrar arquivos', icon: 'folder', fn: () => D ? D.openPath(`${S.settings.data_dir}\\${p.slug}`) : null },
+          { label: 'Versão em outro idioma', icon: 'refresh', fn: () => cloneLangDialog(p) },
           '-',
           { label: 'Apagar capítulo', icon: 'trash', cls: 'danger', fn: async () => { if (await confirmBox('Apagar capítulo?', `"${p.name}" e todos os arquivos dele (cenas, áudios e vídeos) serão apagados.`, 'Apagar', true)) { await api('/api/projects/' + p.slug, { method: 'DELETE' }); showHome(); } } },
         ]);
@@ -437,9 +494,49 @@ async function showHome() {
   }
   $('#bNew', root).onclick = newChapter;
   if ($('#bBatch', root)) $('#bBatch', root).onclick = () => batchDialog(list);
+  if ($('#bComp', root)) $('#bComp', root).onclick = () => compDialog(list);
   if ($('#bKey', root)) $('#bKey', root).onclick = () => openSettings(true);
   if ($('#bOll', root)) $('#bOll', root).onclick = () => setupOllama();
   if ($('#bFolder', root)) $('#bFolder', root).onclick = () => D ? D.openPath(S.settings.data_dir) : toast(S.settings.data_dir);
+}
+
+/* ---------- compilação e outro idioma ---------- */
+function compDialog(list) {
+  const ok = list.filter(p => p.voiced > 0);
+  if (ok.length < 2) { toast('Você precisa de pelo menos 2 capítulos narrados pra fazer uma compilação.', 'bad'); return; }
+  const order = [];
+  const m = modal({ title: 'Compilação de capítulos', sub: 'Junta vários capítulos num vídeo longo, na ordem em que você clicar.', ic: 'film', cls: 'wide',
+    body: `<div class="mbody"><div class="bpick" id="cList" style="max-height:340px">${ok.map(p => `<label class="check"><input type="checkbox" value="${esc(p.slug)}"><div><b>${esc(p.name)}</b><span>${esc(p.series || 'Sem série')} · ${p.voiced} cenas narradas</span></div><em class="ord"></em></label>`).join('')}</div>
+      <div class="field" style="margin-top:12px"><label>Nome do projeto no CapCut</label><input class="input" id="cName" placeholder="Ex.: Solo Leveling capítulos 1 a 10"></div>
+      <div class="hint">O gancho e o "anteriormente" do primeiro capítulo abrem o vídeo, e o final do último fecha. Usa a música e o formato do primeiro capítulo.</div>
+      <div id="cTot" class="hint" style="margin-top:6px"></div></div>`,
+    foot: `<div class="grow"></div><button class="btn" data-close>Cancelar</button><button class="btn primary" id="cGo">${icon('export')} Mandar pro CapCut</button>` });
+  const el = m.el;
+  const paint = () => {
+    $$('#cList label', el).forEach(l => { const i = order.indexOf($('input', l).value); $('.ord', l).textContent = i >= 0 ? i + 1 : ''; });
+    $('#cTot', el).textContent = order.length ? `${order.length} capítulos escolhidos.` : '';
+  };
+  $$('#cList input', el).forEach(c => c.onchange = () => { const i = order.indexOf(c.value); if (c.checked && i < 0) order.push(c.value); if (!c.checked && i >= 0) order.splice(i, 1); paint(); });
+  $('#cGo', el).onclick = async () => {
+    if (order.length < 2) { toast('Escolha pelo menos 2 capítulos.', 'bad'); return; }
+    m.close();
+    const r = await runJob('/api/compilation', { slugs: order, name: $('#cName', el).value }, { label: 'Montando a compilação...' });
+    if (r) toast(`Compilação "${r.name}" criada no CapCut (${r.chapters} capítulos, ${fmtClock(r.duration)}).`, 'ok');
+  };
+}
+function cloneLangDialog(p) {
+  const langs = Object.keys(LANG_NAMES).filter(k => k !== p.lang);
+  let lang = langs[0];
+  const m = modal({ title: 'Versão em outro idioma', sub: `Cria uma cópia de "${p.name}" com o roteiro traduzido e narrado.`, ic: 'refresh',
+    body: `<div class="field"><label>Idioma</label><div class="seg" id="lLang">${langs.map((k, i) => `<button data-v="${k}" class="${i === 0 ? 'on' : ''}">${LANG_NAMES[k]}</button>`).join('')}</div></div>
+      <p class="hint">Os cortes, efeitos e configurações continuam iguais. A voz muda pra uma voz natural do idioma escolhido, e dá pra trocar depois.</p>`,
+    foot: `<div class="grow"></div><button class="btn" data-close>Cancelar</button><button class="btn primary" id="lGo">${icon('sparkles')} Criar versão</button>` });
+  $$('#lLang button', m.el).forEach(b => b.onclick = () => { lang = b.dataset.v; $$('#lLang button', m.el).forEach(x => x.classList.toggle('on', x === b)); });
+  $('#lGo', m.el).onclick = async () => {
+    m.close();
+    const r = await runJob(`/api/projects/${p.slug}/clone_lang`, { lang }, { label: `Traduzindo pra ${LANG_NAMES[lang]}...` });
+    if (r) { toast(`Pronto: "${r.name}" criado e narrado.`, 'ok'); openProject(r.slug); }
+  };
 }
 
 /* ---------- vários capítulos de uma vez ---------- */
@@ -538,6 +635,7 @@ function renderTitle() {
         { label: 'Todos os capítulos', icon: 'left', fn: showHome }, '-',
         ...list.slice(0, 12).map(p => ({ label: p.name, cls: p.slug === S.P.slug ? 'on' : '', fn: () => openProject(p.slug) })),
         '-', { label: 'Renomear', icon: 'sliders', fn: renameChapter },
+        { label: 'Versão em outro idioma', icon: 'refresh', fn: () => cloneLangDialog(S.P) },
         { label: 'Novo capítulo', icon: 'plus', fn: newChapter },
       ]);
     };
@@ -1048,12 +1146,18 @@ async function scriptDialog(ids) {
           <div class="field"><label>Série</label><input class="input" id="sSeries" value="${esc(P.series)}" placeholder="Sem série"></div></div>
         <div class="field"><label>Estilo da narração</label><div class="chips" id="sStyle">${S.meta.styles.map(k => `<button class="chip ${k === style ? 'on' : ''}" data-v="${k}">${STYLE_NAMES[k] || k}</button>`).join('')}</div></div>
         <label class="check"><input type="checkbox" id="sRestr" ${P.restructure ? 'checked' : ''}><div><b>Reorganizar a narração</b><span>Permite mover informação entre as falas pra história fluir melhor.</span></div></label>
+        <div class="row2" style="margin-top:12px"><div class="field"><label>Duração do vídeo</label><select class="select" id="sDur"><option value="0">Automática</option>${[3, 5, 8, 10, 12, 15, 20].map(v => `<option value="${v}">Uns ${v} minutos</option>`).join('')}</select></div>
+          <div class="field"><label>Tempo estimado agora</label><div class="estbox" id="sEst"></div></div></div>
+        <div class="field"><label>Abertura e final</label><div class="chips" id="sXtra">${[['hook', 'Gancho no começo'], ['prev', '"Anteriormente" (resumo do capítulo anterior)'], ['end', 'Final pedindo inscrição']].map(([k, l]) => `<button class="chip ${(P.extras || {})[k] !== false ? 'on' : ''}" data-v="${k}">${icon('check', 'sm')} ${l}</button>`).join('')}</div>
+          <div class="hint">São escritos junto com o roteiro e entram no vídeo antes da primeira cena e depois da última.</div></div>
         <div class="field" style="margin-top:12px"><label>Instruções extras <span class="faint" style="font-weight:500">(opcional)</span></label><textarea class="textarea" id="sGuid" rows="3" placeholder="Ex.: chame o protagonista de Jin-Woo, use um tom de suspense, termine com um gancho pro próximo capítulo.">${esc(P.guidance)}</textarea></div>
       </div>
       <div class="mbody" style="background:var(--surface-2)">
         <div class="section-t">Personagens da série</div>
         <p class="hint" style="margin:0 0 8px">Um por linha, no formato <b>Nome = quem é</b>. A IA usa sempre esses nomes, do jeito que estão escritos. Nomes novos que aparecerem no capítulo entram sozinhos aqui, e você pode corrigir.</p>
         <textarea class="textarea" id="sNames" rows="6" placeholder="Ex.:&#10;Sung Jinwoo = protagonista, caçador rank E&#10;Cha Hae-In = caçadora rank S">${esc(P.names || '')}</textarea>
+        ${P.intro && (P.intro.hook || P.intro.prev || P.intro.end) ? `<div class="section-t" style="margin-top:14px">Abertura e final deste capítulo</div>
+          ${[['hook', 'Gancho'], ['prev', 'Anteriormente'], ['end', 'Final']].map(([k, l]) => P.intro[k] && P.intro[k].text !== undefined ? `<div class="field" style="margin-bottom:8px"><label>${l} ${P.intro[k].audio ? '<span class="pill ok" style="height:18px">com voz</span>' : ''}</label><textarea class="textarea" rows="2" data-intro="${k}">${esc(P.intro[k].text || '')}</textarea></div>` : '').join('')}` : ''}
         <div class="section-t" style="margin-top:14px">Memória da série</div>
         <p class="hint" style="margin:0 0 10px">O que a IA já sabe: relações e história até aqui. Ela atualiza sozinha a cada capítulo, e você pode corrigir.</p>
         <textarea class="textarea" id="sMem" rows="7" placeholder="Vazia. Ela é preenchida depois do primeiro roteiro.">${esc(P.memory)}</textarea>
@@ -1063,6 +1167,13 @@ async function scriptDialog(ids) {
   });
   m.el.style.height = 'min(640px, 100%)';
   $('#sLang', m.el).value = lang;
+  const xtra = { hook: true, prev: true, end: true, ...(P.extras || {}) };
+  $$('#sXtra .chip', m.el).forEach(b => b.onclick = () => { xtra[b.dataset.v] = !xtra[b.dataset.v]; b.classList.toggle('on', xtra[b.dataset.v]); });
+  $('#sDur', m.el).value = String(P.target_min || 0); if (!$('#sDur', m.el).value) $('#sDur', m.el).value = '0';
+  const words = act.reduce((a, s) => a + (s.text || '').split(/\s+/).filter(Boolean).length, 0);
+  const estSec = act.reduce((a, s) => a + (s.dur || (s.text ? (s.text.split(/\s+/).length / 2.4) : P.export.silent_dur)) + P.export.gap, 0);
+  $('#sEst', m.el).innerHTML = words ? `<b>~${fmtClock(estSec)}</b> <span class="faint">(${words} palavras)</span>` : '<span class="faint">Sem roteiro ainda</span>';
+  $$('[data-intro]', m.el).forEach(t => t.onchange = async () => { S.P = await put('/api/projects/' + P.slug, { intro: { [t.dataset.intro]: t.value } }); });
   $$('#sScope button', m.el).forEach(b => b.onclick = () => { scope = b.dataset.v; $$('#sScope button', m.el).forEach(x => x.classList.toggle('on', x === b)); });
   $$('#sStyle .chip', m.el).forEach(b => b.onclick = () => { style = b.dataset.v; $$('#sStyle .chip', m.el).forEach(x => x.classList.toggle('on', x === b)); });
   $('#sGo', m.el).onclick = async () => {
@@ -1079,7 +1190,7 @@ async function scriptDialog(ids) {
     if (willOverwrite && !(await confirmBox('Reescrever falas?', `${willOverwrite} cenas já têm texto e serão reescritas pela IA.`, 'Reescrever'))) return;
     const series = $('#sSeries', m.el).value.trim();
     if (series !== P.series) S.P = await put('/api/projects/' + P.slug, { series });
-    const body = { ids: target, lang: $('#sLang', m.el).value, style, guidance: $('#sGuid', m.el).value, restructure: $('#sRestr', m.el).checked, memory: $('#sMem', m.el).value, names: $('#sNames', m.el).value };
+    const body = { ids: target, lang: $('#sLang', m.el).value, style, guidance: $('#sGuid', m.el).value, restructure: $('#sRestr', m.el).checked, memory: $('#sMem', m.el).value, names: $('#sNames', m.el).value, extras: xtra, target_min: +$('#sDur', m.el).value };
     m.close();
     if (body.lang !== P.lang) { await ensureVoiceForLang(body.lang); }
     runJob(`/api/projects/${P.slug}/script`, body, { label: 'Escrevendo o roteiro...', refresh: true, onDone: r => toast(`Roteiro pronto: ${r.scenes} cenas. Revise e edite à vontade.`, 'ok') });
@@ -1114,11 +1225,26 @@ async function voiceDialog(ids) {
       <div class="field"><label>Voz · ${LANG_NAMES[P.lang]}</label><div style="display:flex;gap:8px"><select class="select" id="vVoice"><option>Carregando vozes...</option></select><button class="btn" id="vTest" style="flex:none">${icon('play', 'sm')} Ouvir</button></div></div>
       <div class="row2"><div class="field"><label>Velocidade <b id="rv" style="color:var(--text)">${P.rate > 0 ? '+' : ''}${P.rate}%</b></label><input type="range" id="vRate" min="-30" max="50" step="5" value="${P.rate}"></div>
         <div class="field"><label>Tom <b id="pv" style="color:var(--text)">${P.pitch > 0 ? '+' : ''}${P.pitch} Hz</b></label><input type="range" id="vPitch" min="-20" max="20" step="2" value="${P.pitch}"></div></div>
+      ${P.target_min ? `<div class="check callout"><div class="grow"><b>Vídeo de uns ${P.target_min} minutos</b><span id="vFitMsg">Ajusta a velocidade da voz pro vídeo ficar perto desse tempo.</span></div><button class="btn sm" id="vFit" style="flex:none">${icon('clock', 'sm')} Ajustar velocidade</button></div>` : ''}
       <div class="toggle-row"><div><b>Voz no clima da cena</b><span>Fala mais devagar e grave nas cenas tensas e tristes, e com mais energia nas épicas. O clima vem do roteiro da IA.</span></div><label class="switch"><input type="checkbox" id="vMood" ${P.mood_voice !== false ? 'checked' : ''}><i></i></label></div>
       </div>`,
     foot: `<div class="note">${icon('info', 'sm')} Dica: recaps rendem melhor com velocidade +10% a +20%.</div><div class="grow"></div><button class="btn" data-close>Cancelar</button><button class="btn primary" id="vGo">${icon('mic')} Gerar narração</button>`,
   });
   $$('#vScope button', m.el).forEach(b => b.onclick = () => { scope = b.dataset.v; $$('#vScope button', m.el).forEach(x => x.classList.toggle('on', x === b)); });
+  if ($('#vFit', m.el)) $('#vFit', m.el).onclick = () => {
+    const all = P.scenes.filter(s => !s.skip);
+    const words = all.reduce((a, s) => a + (s.text || '').split(/\s+/).filter(Boolean).length, 0) + ['hook', 'prev', 'end'].reduce((a, k) => a + (((P.intro || {})[k] || {}).text || '').split(/\s+/).filter(Boolean).length, 0);
+    const silent = all.filter(s => !s.text).length * P.export.silent_dur + all.length * P.export.gap;
+    const avail = P.target_min * 60 - silent;
+    if (!words || avail <= 10) { toast('Escreva o roteiro primeiro.', 'bad'); return; }
+    const base = 2.45;                                     // palavras por segundo na velocidade normal
+    let rate = Math.round(((words / avail) / base - 1) * 100 / 5) * 5;
+    rate = Math.max(-30, Math.min(50, rate));
+    $('#vRate', m.el).value = rate; $('#rv', m.el).textContent = `${rate > 0 ? '+' : ''}${rate}%`;
+    const got = words / (base * (1 + rate / 100)) + silent;
+    $('#vFitMsg', m.el).textContent = `Velocidade ${rate > 0 ? '+' : ''}${rate}%: o vídeo fica com ~${fmtClock(got)}.${Math.abs(got - P.target_min * 60) > 60 ? ' Pra chegar mais perto, gere o roteiro de novo com essa duração.' : ''} Depois clique em Gerar narração (Refazer todas).`;
+    scope = 'all'; $$('#vScope button', m.el).forEach(x => x.classList.toggle('on', x.dataset.v === 'all'));
+  };
   const sel = $('#vVoice', m.el);
   try {
     const vs = await loadVoices(P.lang);
@@ -1234,8 +1360,9 @@ async function openExport() {
       <div class="field ${ex.music ? '' : 'hidden'}" id="musVolF"><label>Volume da música <b id="mv" style="color:var(--text)">${Math.round(ex.music_vol * 100)}%</b></label><input type="range" id="eMusVol" min="2" max="40" value="${Math.round(ex.music_vol * 100)}"></div>
       <div class="field"><label>Som de transição ("whoosh") nas trocas de cena</label><div class="seg" id="eSfx"><button data-v="nenhum">Nenhum</button><button data-v="algumas">A cada 3 cenas</button><button data-v="todas">Em todas</button></div>
         <div class="hint">Também coloca um som de impacto no começo do vídeo. Tudo fica numa faixa "Efeitos" no CapCut, dá pra apagar ou mover.</div></div>
+      <div class="toggle-row"><div><b>Tremor e impacto nas cenas fortes</b><span>Nas cenas que a IA marcou como golpe, explosão ou revelação, a imagem treme e entra um som de impacto.</span></div><label class="switch"><input type="checkbox" id="eShake" ${ex.shake !== false ? 'checked' : ''}><i></i></label></div>
       <div id="expArea"></div></div>`,
-    foot: `<div class="grow"></div><button class="btn" data-close>Fechar</button><button class="btn primary" id="xGo">${icon('export')} Enviar para o CapCut</button>`,
+    foot: `<button class="btn" id="xShort" title="Pega o momento mais forte do capítulo e monta um vídeo vertical de até 1 minuto">${icon('film')} Criar Short</button><div class="grow"></div><button class="btn" data-close>Fechar</button><button class="btn primary" id="xGo">${icon('export')} Enviar para o CapCut</button>`,
   });
   const el = m.el;
   $('#eH', el).value = String(ex.height); if (!$('#eH', el).value) $('#eH', el).value = '1080';
@@ -1275,6 +1402,7 @@ async function openExport() {
   $('#eMusDir', el).onclick = e => { e.preventDefault(); D ? D.openPath(mus.folder) : toast(mus.folder); };
   $('#eYtLib', el).onclick = e => { e.preventDefault(); const u = 'https://studio.youtube.com/channel/UC/music'; D ? D.openExternal(u) : window.open(u); };
   ex.sfx = ex.sfx || 'algumas';
+  $('#eShake', el).onchange = e => { ex.shake = e.target.checked; };
   segSet('eSfx', ex.sfx);
   $$('#eSfx button', el).forEach(b => b.onclick = () => {
     ex.sfx = b.dataset.v; segSet('eSfx', ex.sfx);
@@ -1283,6 +1411,17 @@ async function openExport() {
   $('#eMusVol', el).oninput = e => $('#mv', el).textContent = e.target.value + '%';
   $('#eMusVol', el).onchange = e => { ex.music_vol = +e.target.value / 100; };
   const area = $('#expArea', el), go = $('#xGo', el);
+  $('#xShort', el).onclick = async () => {
+    const narrated = scenes.filter(s => s.text && s.audio).length;
+    if (narrated < 3) { toast('Narre o capítulo primeiro: o Short usa as falas e a voz que já estão prontas.', 'bad'); return; }
+    S.P.export = ex; await put('/api/projects/' + P.slug, { export: ex });
+    $('#xShort', el).disabled = true;
+    const r = await runJob(`/api/projects/${P.slug}/short`, {}, { label: 'Criando o Short...' });
+    $('#xShort', el).disabled = false;
+    if (!r) return;
+    area.innerHTML = `<div class="exp-done"><b>${icon('check')} Short "${esc(r.name)}" criado no CapCut</b>
+      <span class="hint">${r.scenes} cenas, ~${Math.round(r.duration)} s. Começa com: "${esc(r.hook)}" e termina com: "${esc(r.cta)}"</span></div>`;
+  };
   go.onclick = async () => {
     go.disabled = true;
     area.innerHTML = `<div class="exp-progress"><div style="display:flex;align-items:center;gap:8px"><div class="spin"></div><b id="xMsg">Preparando...</b></div><div class="bar"><i id="xBar" style="width:0%"></i></div></div>`;
@@ -1674,5 +1813,9 @@ async function openSettings(focusKey) {
     [S.meta, S.settings] = await Promise.all([api('/api/meta'), api('/api/settings')]);
   } catch (e) { document.body.innerHTML = `<p style="padding:40px">${esc(e.message)}</p>`; return; }
   showDash();
+  if (!localStorage.getItem('onboarded')) {
+    const list = await api('/api/projects').catch(() => []);
+    if (!list.length) setTimeout(onboarding, 400); else localStorage.setItem('onboarded', '1');
+  }
   setTimeout(autoCheckUpdate, 4000);
 })();
