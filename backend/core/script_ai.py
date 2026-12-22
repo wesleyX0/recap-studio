@@ -210,6 +210,35 @@ and "action" (ONE short English sentence of what happens). Do not invent anythin
 }
 
 
+def salvage_json(txt: str) -> dict | None:
+    """Recupera o que der de um JSON cortado ou com erro (resposta longa que parou no meio)."""
+    t = txt.strip()
+    if t.startswith("```"):
+        t = re.sub(r"^```(json)?|```$", "", t).strip()
+        try:
+            return json.loads(t)
+        except json.JSONDecodeError:
+            pass
+    objs = []
+    for m in re.finditer(r"\{[^{}]*\}", t):
+        try:
+            o = json.loads(m.group())
+        except json.JSONDecodeError:
+            continue
+        if isinstance(o, dict) and any(k in o for k in ("scene", "cena", "n")):
+            objs.append(o)
+    if not objs:
+        return None
+    out: dict = {"lines": objs, "scenes": objs}
+    mm = re.search(r'"memory"\s*:\s*"((?:[^"\\]|\\.)*)"', t)
+    if mm:
+        try:
+            out["memory"] = json.loads('"' + mm.group(1) + '"')
+        except json.JSONDecodeError:
+            pass
+    return out
+
+
 def _items(out, key: str) -> list:
     """A lista de itens da resposta, aceitando os formatos que cada modelo inventa:
     {"scenes": [...]}, uma lista direto, {"result": {"scenes": [...]}}, {"1": {...}, "2": {...}}..."""
@@ -484,7 +513,7 @@ def _gemini(cfg: dict, parts: list[dict], stop=None, temperature: float = 0.8, i
     for model in models:
         busy = 0
         for _ in range(6):
-            gen = {"temperature": temperature, "responseMimeType": "application/json"}
+            gen = {"temperature": temperature, "responseMimeType": "application/json", "maxOutputTokens": 32768}
             th = _thinking(model)
             if th:
                 gen["thinkingConfig"] = th
@@ -526,9 +555,16 @@ def _gemini(cfg: dict, parts: list[dict], stop=None, temperature: float = 0.8, i
                     model_fix[asked] = "auto"   # o escolhido foi aposentado: o app passa a escolher sozinho
                 try:
                     txt = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"] if not p.get("thought"))
-                    return json.loads(txt)
-                except (KeyError, IndexError, json.JSONDecodeError):
+                except (KeyError, IndexError, TypeError):
                     raise RuntimeError(f"Resposta inesperada do Gemini: {str(data)[:500]}") from None
+                try:
+                    return json.loads(txt)
+                except json.JSONDecodeError:
+                    fixed = salvage_json(txt)
+                    if fixed:
+                        return fixed
+                    fin = (data.get("candidates") or [{}])[0].get("finishReason")
+                    raise RuntimeError(f"Resposta do Gemini veio quebrada ({fin}): ...{txt[-300:]}") from None
     if last and _err_kind(str(last)) == "day":
         raise RuntimeError("A cota grátis de hoje do Gemini acabou em todos os modelos da sua chave. "
                            "O Google libera de novo amanhã. Enquanto isso, dá pra usar o Ollama (IA no seu PC).")

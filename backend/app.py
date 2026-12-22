@@ -25,7 +25,7 @@ from PIL import Image
 
 from core import capcut, panels, promo, render, script_ai, tts, webart
 
-VERSION = "2.8.0"
+VERSION = "2.8.1"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
@@ -105,11 +105,26 @@ def load(slug: str) -> dict:
     return p
 
 
+def _replace(tmp: Path, f: Path) -> None:
+    """os.replace com novas tentativas: no Windows, antivírus/indexador às vezes seguram o arquivo por um instante."""
+    for i in range(12):
+        try:
+            os.replace(tmp, f)
+            return
+        except PermissionError:
+            time.sleep(0.1 * (i + 1))
+    f.write_bytes(tmp.read_bytes())       # último recurso: escreve direto
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
+
+
 def save(slug: str, p: dict) -> None:
     f = pdir(slug) / "project.json"
-    tmp = f.with_suffix(".tmp")
+    tmp = f.with_suffix(f".{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(p, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, f)
+    _replace(tmp, f)
 
 
 def natural_key(s: str):
@@ -749,7 +764,7 @@ def make_script(slug: str, body: dict):
             mem_f = series_file(p["series"])
             memory = mem_f.read_text(encoding="utf-8") if mem_f.exists() else ""
             todo = [(n, s) for n, s in enumerate(p["scenes"], 1) if s["id"] in todo_ids]
-            batch = 150 if provider != "ollama" else 24
+            batch = 70 if provider != "ollama" else 24
             previous = ""
             for b in range(0, len(todo), batch):
                 check_cancel(job)
@@ -1056,9 +1071,9 @@ def load_promo(slug: str) -> dict | None:
 
 def save_promo(slug: str, pr: dict) -> None:
     f = promo_dir(slug) / "promo.json"
-    tmp = f.with_suffix(".tmp")
+    tmp = f.with_suffix(f".{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(pr, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, f)
+    _replace(tmp, f)
 
 
 def promo_view(slug: str, pr: dict | None) -> dict | None:
@@ -1176,8 +1191,8 @@ def make_promo(slug: str, body: dict):
         texts = pkg["thumb_texts"]
         # artes prontas do manhwa (capas e banners oficiais): ficam bem melhores que os quadros
         web = []
-        q = query or p.get("series") or p.get("name") or ""
-        if q:
+        q = query or p.get("series") or ""
+        if len(re.sub(r"[^\w]", "", q)) >= 4:
             job["message"] = f"Buscando artes de \"{q}\" na internet..."
             found = webart.search(q)
             banners = [x for x in found if x["kind"] == "banner"][:1]

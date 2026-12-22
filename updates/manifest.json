@@ -1,8 +1,9 @@
 {
-  "version": "2.8.0",
+  "version": "2.8.1",
   "notes": [
-    "Thumbnails com artes oficiais: o app busca as capas e artes do manhwa na internet (AniList e MangaDex) e monta a thumbnail com elas",
-    "Dá pra buscar outro nome e escolher qualquer arte pra cada lado da thumbnail"
+    "Busca de artes mais segura: bloqueia conteúdo adulto e só usa obras cujo nome bate com o que você digitou",
+    "A busca automática só roda com o nome do manhwa preenchido",
+    "Corrige o roteiro que parava no meio em capítulos grandes e o erro 'Acesso negado' ao salvar"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -12,7 +13,7 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "7d7f95906c36303969476f047455369174ff1a81cacd783715dd624687182313"
+      "sha256": "b7aa5178f017f77629ca2226030cb64943540e8dbaefe2d437d217ab30b7acd5"
     },
     {
       "path": "backend/core/__init__.py",
@@ -67,7 +68,7 @@
     {
       "path": "backend/core/script_ai.py",
       "url": "../backend/core/script_ai.py",
-      "sha256": "f224494b902a7202c8e44b69bf9f8873558950aab33e4085ed5324b6d65927ea"
+      "sha256": "2e7653b65b6e8a9b0af772e52b16de6d4b0469cc2eb9afcfa01199573c26b01d"
     },
     {
       "path": "backend/core/tts.py",
@@ -77,7 +78,7 @@
     {
       "path": "backend/core/webart.py",
       "url": "../backend/core/webart.py",
-      "sha256": "34cd2768720b54a4dcffa46d435179d1589000014c8d6786c8a1ef590585fcb1"
+      "sha256": "b3776e3ec28d484c40d20bda8b61e8dfa57b5692d3b6ec2c4c6f606289f555ab"
     },
     {
       "path": "backend/static/app.css",
@@ -117,7 +118,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "f74383c8697128526d86f1ce4b41b8c0d9ae44b9564efbffb7e81ab1aa5bec31"
+      "sha256": "e3a7d59ce9141efbc998ff1e31d85b9f4ef0e5e9f3b77a44ae650364e2e4f613"
     },
     {
       "path": "app/preload.js",
