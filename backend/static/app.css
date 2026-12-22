@@ -614,3 +614,6 @@ td.c-img img { width: 76px; height: 96px; }
 .dots { display: flex; gap: 6px; }
 .dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--line-3); }
 .dots i.on { background: var(--accent); width: 18px; border-radius: 4px; }
+
+.adv { margin: 10px 0; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+.adv summary { cursor: pointer; color: var(--muted); font-weight: 600; margin-bottom: 6px; }

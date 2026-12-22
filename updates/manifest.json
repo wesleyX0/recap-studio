@@ -1,13 +1,8 @@
 {
-  "version": "2.12.0",
+  "version": "2.12.1",
   "notes": [
-    "Criar Short: pega o momento mais forte do capítulo e monta um vertical de até 1 minuto no CapCut",
-    "Gancho no começo, 'Anteriormente' e final pedindo inscrição, escritos pela IA",
-    "Escolha a duração do vídeo, veja o tempo estimado e ajuste a velocidade da voz",
-    "Tremor e som de impacto nas cenas fortes",
-    "Compilação: junta vários capítulos num vídeo longo",
-    "Versão em outro idioma com um clique",
-    "Boas-vindas guiada pra quem abre o app pela primeira vez"
+    "Corrige a conexão com o TikTok (login de app de computador)",
+    "Prepara a conexão de um clique pro YouTube e o TikTok"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -17,7 +12,7 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "f674f2f8a1d04f1c9e290a424260062dcb0f9f59af7809b579726a5d515d0245"
+      "sha256": "a65c535a9244b9abaf829deeed487c881743e7413af3517b360e7efdc7e70942"
     },
     {
       "path": "backend/core/__init__.py",
@@ -122,7 +117,7 @@
     {
       "path": "backend/core/publish.py",
       "url": "../backend/core/publish.py",
-      "sha256": "e1a69b4de3e305f03c62c7b962b13e27c76f40fabf15d4cabfc559b9b7c3c554"
+      "sha256": "c2af8d0a946bb91916b976ff7a0998bdce1fc1d0c2b35dc862b057e54298bfc3"
     },
     {
       "path": "backend/core/render.py",
@@ -147,12 +142,12 @@
     {
       "path": "backend/static/app.css",
       "url": "../backend/static/app.css",
-      "sha256": "a42cacc8dfc283bc6c18122a3471a148ab87340983be9edd99ccf7b2ae4d8462"
+      "sha256": "8e15a23b06682c81b98a09f05a4b09838533ae2467feec1712b43dc3428226ff"
     },
     {
       "path": "backend/static/app.js",
       "url": "../backend/static/app.js",
-      "sha256": "3e8148bc7881129445bc07436b565e9f54a2cfa2d404fb2c7cc581e84daf5590"
+      "sha256": "e42cd8a359796d51785b174a47a40344454d30c7de5b3ab0d24e49e9d1f23c1c"
     },
     {
       "path": "backend/static/icon.png",
@@ -182,7 +177,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "44d02b3bf0a6b0a9cf1bbea17858bf7a26e8a13bb1a5fddbf11b28545fe04170"
+      "sha256": "9cf01234c53b0b75615eb1e7b640c7251273858e4f6e0f8ad635b051edac1d24"
     },
     {
       "path": "app/preload.js",

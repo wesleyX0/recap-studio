@@ -353,6 +353,7 @@ async function showPosts() {
 function connectDialog(plat, ch) {
   const yt = plat === 'youtube';
   const cr = ch.creds[plat] || {};
+  const simple = !!(ch.builtin && ch.builtin[plat]);
   const steps = yt ? `<ol class="steps-list">
       <li>Abra o <a href="#" class="link" data-url="https://console.cloud.google.com/projectcreate">Google Cloud</a> com a sua conta Google e crie um projeto (nome: Recap Studio).</li>
       <li>Ative a <a href="#" class="link" data-url="https://console.cloud.google.com/apis/library/youtube.googleapis.com">YouTube Data API v3</a> nesse projeto (botão "Ativar").</li>
@@ -367,16 +368,16 @@ function connectDialog(plat, ch) {
       <li>Copie o <b>Client key</b> e o <b>Client secret</b> e cole abaixo. Depois clique em Conectar.</li></ol>
       <div class="check callout warn">${icon('alert')}<div><b>Posts ficam privados até o TikTok aprovar o app</b><span>Até a revisão do TikTok, tudo que o app posta fica visível só pra você. Depois de aprovado, sai público.</span></div></div>`;
   const m = modal({ title: yt ? 'Conectar canal do YouTube' : 'Conectar TikTok', sub: 'Configura uma vez só. Depois é só clicar em Conectar pra cada canal.', ic: 'link', cls: 'wide',
-    body: `<div class="mbody">${steps}
+    body: `<div class="mbody">${simple ? `<div class="onb-hero"><h2>${yt ? 'Entre com a conta Google do canal' : 'Entre com a sua conta do TikTok'}</h2><p>Clique em Conectar: o navegador abre, você entra na conta e autoriza. Só isso.</p></div><details class="adv"><summary>Avançado: usar um app próprio</summary>` : ''}${steps}
       <div class="row2"><div class="field"><label>${yt ? 'ID do cliente' : 'Client key'}</label><input class="input" id="cId" value="${esc(cr.client_id || '')}"></div>
-        <div class="field"><label>${yt ? 'Chave secreta do cliente' : 'Client secret'}</label><input class="input" id="cSec" type="password" placeholder="${cr.has_secret ? 'Já salva (cole de novo pra trocar)' : ''}"></div></div>
+        <div class="field"><label>${yt ? 'Chave secreta do cliente' : 'Client secret'}</label><input class="input" id="cSec" type="password" placeholder="${cr.has_secret ? 'Já salva (cole de novo pra trocar)' : ''}"></div></div>${simple ? '</details>' : ''}
       <div id="cMsg" class="testmsg"></div></div>`,
     foot: `<div class="grow"></div><button class="btn" data-close>Fechar</button><button class="btn primary" id="cGo">${icon('link')} Conectar</button>` });
   $$('[data-url]', m.el).forEach(a => a.onclick = e => { e.preventDefault(); D ? D.openExternal(a.dataset.url) : window.open(a.dataset.url); });
   $('#cGo', m.el).onclick = async () => {
     const msg = $('#cMsg', m.el);
     try {
-      await post('/api/channels/creds', { platform: plat, client_id: $('#cId', m.el).value, client_secret: $('#cSec', m.el).value });
+      if ($('#cId', m.el).value.trim() || !simple) await post('/api/channels/creds', { platform: plat, client_id: $('#cId', m.el).value, client_secret: $('#cSec', m.el).value });
       const r = await post('/api/channels/connect', { platform: plat });
       D ? D.openExternal(r.url) : window.open(r.url);
       msg.className = 'testmsg'; msg.innerHTML = '<div class="spin"></div> Termine o login no navegador que abriu...';

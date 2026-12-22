@@ -59,11 +59,23 @@ def auth_url(platform: str, client_id: str, redirect: str, state: str) -> str:
         q = {"client_id": client_id, "redirect_uri": redirect, "response_type": "code", "scope": YT_SCOPES,
              "access_type": "offline", "prompt": "consent select_account", "state": state, "include_granted_scopes": "true"}
         return URLS["g_auth"] + "?" + urllib.parse.urlencode(q)
-    q = {"client_key": client_id, "redirect_uri": redirect, "response_type": "code", "scope": TT_SCOPES, "state": state}
+    q = {"client_key": client_id, "redirect_uri": redirect, "response_type": "code", "scope": TT_SCOPES, "state": state,
+         "code_challenge": pkce_challenge(state), "code_challenge_method": "S256"}
     return URLS["tt_auth"] + "?" + urllib.parse.urlencode(q)
 
 
-def exchange(platform: str, creds: dict, code: str, redirect: str) -> dict:
+_verifiers: dict[str, str] = {}
+
+
+def pkce_challenge(state: str) -> str:
+    """O TikTok exige PKCE em app de computador, com o desafio em hexadecimal (não base64)."""
+    import hashlib  # noqa: PLC0415
+    v = secrets.token_urlsafe(48)[:64]
+    _verifiers[state] = v
+    return hashlib.sha256(v.encode()).hexdigest()
+
+
+def exchange(platform: str, creds: dict, code: str, redirect: str, state: str = "") -> dict:
     """Troca o código do login por tokens e descobre o nome do canal."""
     now = time.time()
     if platform == "youtube":
@@ -79,7 +91,8 @@ def exchange(platform: str, creds: dict, code: str, redirect: str) -> dict:
                   avatar=((items[0]["snippet"].get("thumbnails") or {}).get("default") or {}).get("url", ""))
         return ch
     t = _form(URLS["tt_api"] + "/oauth/token/", {"client_key": creds["client_id"], "client_secret": creds["client_secret"],
-                                                  "code": code, "grant_type": "authorization_code", "redirect_uri": redirect})
+                                                  "code": code, "grant_type": "authorization_code", "redirect_uri": redirect,
+                                                  "code_verifier": _verifiers.pop(state, "")})
     if t.get("error"):
         raise PublishError(f"TikTok: {t.get('error_description') or t['error']}")
     ch = {"platform": "tiktok", "access": t["access_token"], "refresh": t.get("refresh_token", ""),

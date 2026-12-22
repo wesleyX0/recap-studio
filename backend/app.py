@@ -26,7 +26,7 @@ from PIL import Image
 
 from core import capcut, importer, panels, promo, providers, publish, render, script_ai, tts, webart
 
-VERSION = "2.12.0"
+VERSION = "2.12.1"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
@@ -2067,6 +2067,17 @@ def save_channels(d: dict) -> None:
     _replace_write(CHANNELS, json.dumps(d, ensure_ascii=False, indent=1))
 
 
+BUILTIN_APPS = ASSETS / "apps.json"     # app oficial do Recap Studio no Google e no TikTok (quando aprovado)
+
+
+def creds_for(platform: str) -> dict:
+    """Usa o app que o usuário configurou em Avançado; se não tiver, o app oficial embutido."""
+    own = load_channels()["creds"].get(platform) or {}
+    if own.get("client_id") and own.get("client_secret"):
+        return own
+    return _read_json(BUILTIN_APPS, {}).get(platform) or {}
+
+
 def channels_public() -> list[dict]:
     return [{k: c.get(k) for k in ("id", "name", "platform", "avatar")} for c in load_channels()["channels"]]
 
@@ -2095,6 +2106,7 @@ def channels_get():
     d = load_channels()
     return {"channels": channels_public(), "redirect": REDIRECT,
             "creds": {k: {"client_id": v.get("client_id", ""), "has_secret": bool(v.get("client_secret"))} for k, v in d["creds"].items()},
+            "builtin": {k: bool((_read_json(BUILTIN_APPS, {}).get(k) or {}).get("client_id")) for k in ("youtube", "tiktok")},
             "pending": _oauth.get("result")}
 
 
@@ -2135,7 +2147,7 @@ def _oauth_server(platform: str, state: str) -> None:
             else:
                 try:
                     d = load_channels()
-                    ch = publish.exchange(platform, d["creds"][platform], q["code"][0], REDIRECT)
+                    ch = publish.exchange(platform, creds_for(platform), q["code"][0], REDIRECT, state)
                     d["channels"] = [c for c in d["channels"] if not (c["platform"] == platform and c["id"] == ch["id"])] + [ch]
                     save_channels(d)
                     ok, msg = True, f"Canal \"{ch['name']}\" conectado."
@@ -2184,9 +2196,9 @@ def html_escape(s: str) -> str:
 @app.post("/api/channels/connect")
 def channels_connect(body: dict):
     plat = body.get("platform")
-    cr = load_channels()["creds"].get(plat or "", {})
+    cr = creds_for(plat or "")
     if not cr.get("client_id") or not cr.get("client_secret"):
-        raise HTTPException(400, "Cole o ID e a chave secreta do app primeiro (veja o passo a passo).")
+        raise HTTPException(400, "Essa conexão ainda não está liberada nesta versão. Em Avançado dá pra usar um app próprio.")
     state = publish.new_state()
     _oauth_server(plat, state)
     return {"url": publish.auth_url(plat, cr["client_id"], REDIRECT, state)}
@@ -2282,7 +2294,7 @@ def _publisher() -> None:
                 plat = ch["platform"]
                 update_post(p["id"], status="enviando", progress=0.0, message="Enviando...")
                 try:
-                    ch = publish.refresh(ch, d["creds"].get(plat, {}))
+                    ch = publish.refresh(ch, creds_for(plat))
                     d2 = load_channels()
                     d2["channels"] = [ch if c["id"] == ch["id"] else c for c in d2["channels"]]
                     save_channels(d2)
