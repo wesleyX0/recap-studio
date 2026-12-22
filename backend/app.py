@@ -23,9 +23,9 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-from core import capcut, panels, promo, providers, render, script_ai, tts, webart
+from core import capcut, importer, panels, promo, providers, render, script_ai, tts, webart
 
-VERSION = "2.9.0"
+VERSION = "2.10.0"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
@@ -47,7 +47,7 @@ DEFAULT_SETTINGS = {
     "provider": "gemini", "reader": "", "gemini_key": "", "gemini_model": "auto",
     "openai_key": "", "openai_model": "auto", "anthropic_key": "", "anthropic_model": "auto",
     "deepseek_key": "", "deepseek_model": "auto", "groq_key": "", "groq_model": "auto",
-    "openrouter_key": "", "openrouter_model": "auto",
+    "openrouter_key": "", "openrouter_model": "auto", "skip_junk": True,
     "ollama_url": "http://localhost:11434", "ollama_model": "gemma3:4b",
     "encoder": "amd", "batch": 12, "capcut_dir": "",
 }
@@ -58,7 +58,7 @@ DEFAULT_PROJECT = {
     "effects_allowed": ["push_in", "pull_back", "pan_down", "pan_lr", "reveal_tb"],
     "export": {"aspect": "16:9", "height": 1080, "fps": 30, "captions": False,
                "caption_pos": "bottom", "background": "blur", "blur": 40,
-               "watermark": "", "gap": 0.25, "silent_dur": 2.5, "music": "", "music_vol": 0.12},
+               "watermark": "", "gap": 0.25, "silent_dur": 2.5, "music": "", "music_vol": 0.12, "sfx": "algumas", "sfx_vol": 0.35},
     "scenes": [],
 }
 
@@ -158,8 +158,74 @@ def write_crop(slug: str, sc: dict) -> None:
     sc["img_v"] = uuid.uuid4().hex[:6]
 
 
+ASSETS = ROOT / "core" / "assets"
+MUSIC_DIR = DATA / "Músicas"
+MOODS = {"epico": "Épica", "tensao": "Tensão", "misterio": "Mistério", "triste": "Triste", "calmo": "Calma"}
+AUDIO_EXT = {".mp3", ".m4a", ".wav", ".ogg", ".aac", ".flac"}
+
+
+def user_music() -> list[Path]:
+    MUSIC_DIR.mkdir(parents=True, exist_ok=True)
+    return sorted((f for f in MUSIC_DIR.rglob("*") if f.suffix.lower() in AUDIO_EXT), key=lambda f: f.name.lower())
+
+
+def resolve_music(val: str, seed: str = "") -> str | None:
+    """'builtin:epico' (música do app), 'pasta' (uma da pasta Músicas, sorteada por capítulo) ou um caminho."""
+    if not val:
+        return None
+    if val.startswith("builtin:"):
+        f = ASSETS / "music" / f"{val.split(':', 1)[1]}.m4a"
+        return str(f) if f.is_file() else None
+    if val == "pasta":
+        fs = user_music()
+        if not fs:
+            raise RuntimeError(f"A pasta de músicas está vazia. Coloque músicas em {MUSIC_DIR} ou escolha outra opção.")
+        import random  # noqa: PLC0415
+        return str(random.Random(seed).choice(fs))
+    return val if Path(val).is_file() else None
+
+
+def sfx_plan(mode: str, n_scenes: int, vol: float) -> list:
+    if mode in ("", "nenhum", None):
+        return []
+    whoosh = [ASSETS / "sfx" / f"whoosh{k}.m4a" for k in (1, 2, 3)]
+    plan = [("start", ASSETS / "sfx" / "impacto.m4a", min(1.0, vol * 1.6), 0.0)]
+    step = 1 if mode == "todas" else 3
+    for i in range(step - 1, n_scenes - 1, step):
+        plan.append((i, whoosh[(i // step) % 3], vol, 0.55))
+    return plan
+
+
+@app.get("/api/music")
+def music_list():
+    return {"builtin": [{"id": f"builtin:{k}", "name": v} for k, v in MOODS.items()],
+            "folder": str(MUSIC_DIR), "files": [f.name for f in user_music()]}
+
+
+@app.get("/api/music/preview")
+def music_preview(id: str):
+    if id.startswith("builtin:"):
+        f = ASSETS / "music" / f"{id.split(':', 1)[1]}.m4a"
+    elif id.startswith("sfx:"):
+        f = ASSETS / "sfx" / f"{id.split(':', 1)[1]}.m4a"
+    else:
+        raise HTTPException(404)
+    if not f.is_file():
+        raise HTTPException(404)
+    return FileResponse(f, media_type="audio/mp4")
+
+
 def series_file(series: str) -> Path:
     return SERIES / f"{slugify(series or 'sem_serie')}.txt"
+
+
+def names_file(series: str) -> Path:
+    return SERIES / f"{slugify(series or 'sem_serie')}.nomes.txt"
+
+
+def series_names(series: str) -> str:
+    f = names_file(series)
+    return f.read_text(encoding="utf-8") if f.exists() else ""
 
 
 def new_scene(box: dict, **kw) -> dict:
@@ -442,6 +508,7 @@ def get_project(slug: str):
     p["pages"] = sorted((f.name for f in (d / "pages").iterdir() if f.is_file()), key=natural_key)
     mf = series_file(p["series"])
     p["memory"] = mf.read_text(encoding="utf-8") if mf.exists() else ""
+    p["names"] = series_names(p["series"])
     p["folder"] = str(d)
     return p
 
@@ -451,7 +518,7 @@ def update_project(slug: str, body: dict):
     """Salva configurações e as cenas (texto, efeito, ignorar, recorte)."""
     with lock:
         p = load(slug)
-        for k in ("name", "series", "lang", "style", "guidance", "restructure", "voice", "rate", "pitch",
+        for k in ("name", "series", "lang", "style", "guidance", "restructure", "voice", "rate", "pitch", "mood_voice",
                   "effects_allowed", "comic"):
             if k in body:
                 p[k] = body[k]
@@ -459,6 +526,9 @@ def update_project(slug: str, body: dict):
             p["export"].update(body["export"])
         if "memory" in body:
             series_file(p["series"]).write_text(body["memory"], encoding="utf-8")
+        if "names" in body:
+            SERIES.mkdir(parents=True, exist_ok=True)
+            names_file(p["series"]).write_text(body["names"], encoding="utf-8")
         if "scenes" in body:
             by_id = {s["id"]: s for s in p["scenes"]}
             for s in body["scenes"]:
@@ -507,24 +577,182 @@ def _add_pages(slug: str, files: list) -> int:
     return n
 
 
-@app.post("/api/projects/{slug}/pages")
-async def upload_pages(slug: str, files: list[UploadFile] = File(...)):
-    return {"added": _add_pages(slug, [(f.filename or "img.png", await f.read()) for f in files])}
+def _ends_file(series: str) -> Path:
+    return SERIES / f"{slugify(series or 'sem_serie')}.pontas.json"
 
 
-@app.post("/api/projects/{slug}/import_paths")
-def import_paths(slug: str, body: dict):
-    """Importa arquivos ou pastas inteiras do PC (o app manda os caminhos escolhidos)."""
+def _import_items(slug: str, items: list) -> dict:
+    """Pula páginas de créditos e repetidas (se ligado) e adiciona o resto."""
+    skipped = 0
+    if load_settings().get("skip_junk", True) and len(items) > 6:
+        p = load(slug)
+        ef = _ends_file(p.get("series", ""))
+        try:
+            known = json.loads(ef.read_text(encoding="utf-8")) if ef.exists() else []
+        except (OSError, ValueError):
+            known = []
+        skip, ends = importer.find_junk(items, known)
+        if skip:
+            items = [it for i, it in enumerate(items) if i not in skip]
+            skipped = len(skip)
+        SERIES.mkdir(parents=True, exist_ok=True)
+        ef.write_text(json.dumps((known + ends)[-80:]), encoding="utf-8")
+    return {"added": _add_pages(slug, items), "skipped": skipped}
+
+
+def _collect(paths: list) -> list:
     items: list = []
-    for raw in body.get("paths", []):
+    for raw in paths:
         p = Path(raw)
         if p.is_dir():
             for f in sorted(p.rglob("*"), key=lambda x: natural_key(str(x.relative_to(p)))):
                 if f.is_file() and f.suffix.lower() in IMG_EXT:
                     items.append(("_".join(f.relative_to(p).parts), f))
+                elif f.is_file() and f.suffix.lower() in importer.ARCHIVE_EXT:
+                    items += importer.expand(f)
+        elif p.is_file() and p.suffix.lower() in importer.ARCHIVE_EXT:
+            items += importer.expand(p)
         elif p.is_file():
             items.append((p.name, p))
-    return {"added": _add_pages(slug, items)}
+    return items
+
+
+@app.post("/api/projects/{slug}/pages")
+async def upload_pages(slug: str, files: list[UploadFile] = File(...)):
+    items: list = []
+    for f in files:
+        name, data = f.filename or "img.png", await f.read()
+        if Path(name).suffix.lower() in importer.ARCHIVE_EXT:
+            tmp = pdir(slug) / ("_tmp" + Path(name).suffix.lower())
+            tmp.write_bytes(data)
+            try:
+                items += importer.expand(tmp)
+            except RuntimeError as e:
+                raise HTTPException(400, str(e)) from None
+            finally:
+                tmp.unlink(missing_ok=True)
+        else:
+            items.append((name, data))
+    return _import_items(slug, items)
+
+
+@app.post("/api/projects/{slug}/import_paths")
+def import_paths(slug: str, body: dict):
+    """Importa arquivos, pastas inteiras, ZIP, CBZ ou PDF do PC (o app manda os caminhos escolhidos)."""
+    try:
+        return _import_items(slug, _collect(body.get("paths", [])))
+    except RuntimeError as e:
+        raise HTTPException(400, str(e)) from None
+
+
+# ---------------------------------------------------------------- vários capítulos
+
+def _chapter_sources(paths: list) -> list[tuple[str, list]]:
+    """Cada ZIP/CBZ/PDF vira um capítulo. Uma pasta com subpastas: cada subpasta vira um capítulo.
+    Uma pasta só com imagens: um capítulo."""
+    out = []
+    for raw in paths:
+        p = Path(raw)
+        if p.is_file() and p.suffix.lower() in importer.ARCHIVE_EXT:
+            out.append((p.stem, [str(p)]))
+        elif p.is_dir():
+            subs = sorted((d for d in p.iterdir() if d.is_dir()), key=lambda d: natural_key(d.name))
+            arcs = sorted((f for f in p.iterdir() if f.is_file() and f.suffix.lower() in importer.ARCHIVE_EXT),
+                          key=lambda f: natural_key(f.name))
+            imgs = [f for f in p.iterdir() if f.is_file() and f.suffix.lower() in IMG_EXT]
+            if imgs and not subs and not arcs:
+                out.append((p.name, [str(p)]))
+            out += [(d.name, [str(d)]) for d in subs if any(f.suffix.lower() in IMG_EXT + importer.ARCHIVE_EXT for f in d.rglob("*"))]
+            out += [(f.stem, [str(f)]) for f in arcs]
+    return sorted(out, key=lambda c: natural_key(c[0]))
+
+
+def _wait(jid: str, job: dict, label: str, base: float, span: float) -> dict:
+    """Espera um passo (que roda como tarefa própria) terminar, repassando progresso e cancelamento."""
+    sub = jobs[jid]
+    while sub["status"] == "running":
+        if job.get("cancel"):
+            sub["cancel"] = True
+        job["message"] = f"{label}: {sub['message']}"
+        job["progress"] = base + span * float(sub.get("progress") or 0)
+        time.sleep(0.4)
+    if sub["status"] == "cancelled":
+        raise JobCancelled()
+    if sub["status"] == "error":
+        raise RuntimeError(sub["error"])
+    return sub["result"] or {}
+
+
+@app.post("/api/batch/import")
+def batch_import(body: dict):
+    srcs = _chapter_sources(body.get("paths", []))
+    if not srcs:
+        raise HTTPException(400, "Não achei capítulos aí. Escolha arquivos ZIP, CBZ ou PDF, ou uma pasta com uma subpasta por capítulo.")
+    series = (body.get("series") or "").strip()
+
+    def work(job):
+        made = []
+        for i, (name, paths) in enumerate(srcs):
+            check_cancel(job)
+            job["message"] = f"Importando {name} ({i + 1} de {len(srcs)})..."
+            job["progress"] = i / len(srcs)
+            slug = create_project({"name": name, "series": series, "lang": body.get("lang")})["slug"]
+            try:
+                r = _import_items(slug, _collect(paths))
+            except Exception as e:  # noqa: BLE001
+                log_error("batch_import", e)
+                shutil.rmtree(pdir(slug), ignore_errors=True)
+                continue
+            if not r["added"]:
+                shutil.rmtree(pdir(slug), ignore_errors=True)
+                continue
+            made.append({"slug": slug, "name": name, **r})
+        if not made:
+            raise RuntimeError("Nenhum capítulo foi importado.")
+        return {"chapters": made}
+    return {"job": start_job(work)}
+
+
+@app.post("/api/batch/run")
+def batch_run(body: dict):
+    slugs = [s for s in body.get("slugs", []) if (DATA / s / "project.json").exists()]
+    steps = body.get("steps") or ["detect", "script", "tts", "capcut"]
+    if not slugs:
+        raise HTTPException(400, "Escolha pelo menos um capítulo.")
+    if "script" in steps and not ai_ready(load_settings()):
+        raise HTTPException(400, "Conecte uma IA em Configurações antes de escrever os roteiros.")
+
+    def work(job):
+        done, failed = [], []
+        n = len(slugs)
+        for ci, slug in enumerate(slugs):
+            name = load(slug).get("name", slug)
+            per = 1 / n
+            base = ci * per
+            label = f"Capítulo {ci + 1} de {n} ({name})"
+            try:
+                p = load(slug)
+                if "detect" in steps and not p.get("scenes"):
+                    _wait(detect(slug, {})["job"], job, label + " · cortando", base, per * 0.1)
+                p = load(slug)
+                empty = [s["id"] for s in p["scenes"] if not s.get("skip") and not (s.get("text") or "").strip()]
+                if "script" in steps and empty:
+                    _wait(make_script(slug, {"ids": empty})["job"], job, label + " · roteiro", base + per * 0.1, per * 0.5)
+                p = load(slug)
+                if "tts" in steps and any(s.get("text") and not s.get("audio") and not s.get("skip") for s in p["scenes"]):
+                    _wait(make_tts(slug, {})["job"], job, label + " · narração", base + per * 0.6, per * 0.3)
+                if "capcut" in steps:
+                    r = _wait(export_capcut(slug, {})["job"], job, label + " · CapCut", base + per * 0.9, per * 0.1)
+                    done.append({"slug": slug, "name": name, "capcut": r.get("name")})
+                else:
+                    done.append({"slug": slug, "name": name})
+            except JobCancelled:
+                raise
+            except Exception as e:  # noqa: BLE001
+                log_error(f"batch {slug}", e)
+                failed.append({"slug": slug, "name": name, "error": str(e)[:300]})
+        return {"done": done, "failed": failed}
+    return {"job": start_job(work)}
 
 
 @app.delete("/api/projects/{slug}/pages")
@@ -719,7 +947,8 @@ def read_missing(slug: str, ids: set | None, stop, progress=None) -> None:
                 raise script_ai.Cancelled()
             try:
                 return chunk, script_ai.read_scenes(reader_of(cfg), cfg,
-                                                    [(n, scene_img(slug, s)) for n, s in chunk], p["lang"], stop)
+                                                    [(n, scene_img(slug, s)) for n, s in chunk], p["lang"], stop,
+                                                    names=series_names(p.get("series", "")))
             except RuntimeError as e:
                 if "429" in str(e) and attempt < 3:   # limite por minuto do plano grátis
                     for _ in range(40 * (attempt + 1)):
@@ -813,7 +1042,7 @@ def reading_start(slug: str):
 @app.post("/api/projects/{slug}/script")
 def make_script(slug: str, body: dict):
     ids = set(body.get("ids") or [])
-    fields = {k: body[k] for k in ("lang", "style", "guidance", "restructure", "memory") if k in body}
+    fields = {k: body[k] for k in ("lang", "style", "guidance", "restructure", "memory", "names") if k in body}
     if fields:
         update_project(slug, fields)
 
@@ -854,7 +1083,8 @@ def make_script(slug: str, body: dict):
                     try:
                         res = script_ai.write_script(provider, cfg, [(n, None) for n, _ in chunk],
                                                      p["lang"], p["style"], p["guidance"], memory, previous,
-                                                     p.get("restructure", False), readings=readings, stop=stop)
+                                                     p.get("restructure", False), readings=readings, stop=stop,
+                                                     names=series_names(p["series"]))
                         break
                     except RuntimeError as e:
                         if "429" in str(e) and attempt < 2:
@@ -865,6 +1095,13 @@ def make_script(slug: str, body: dict):
                             continue
                         raise
                 memory = res["memory"]
+                if res.get("characters"):
+                    nf = names_file(p["series"])
+                    cur_names = series_names(p["series"])
+                    merged = script_ai.merge_names(cur_names, res["characters"])
+                    if merged != cur_names:
+                        SERIES.mkdir(parents=True, exist_ok=True)
+                        nf.write_text(merged, encoding="utf-8")
                 with lock:
                     cur = load(slug)
                     by_id = {s["id"]: s for s in cur["scenes"]}
@@ -873,6 +1110,8 @@ def make_script(slug: str, body: dict):
                             tgt = by_id[s["id"]]
                             if tgt.get("text") != res["lines"][n]:
                                 tgt["text"], tgt["audio"], tgt["dur"] = res["lines"][n], None, None
+                            if res.get("moods", {}).get(n):
+                                tgt["mood"] = res["moods"][n]
                     save(slug, cur)
                 previous = "\n".join(res["lines"].get(n, "") for n, _ in chunk[-4:])
                 job["progress"] = base + (1 - base) * min(1.0, (b + len(chunk)) / len(todo))
@@ -889,7 +1128,7 @@ def make_script(slug: str, body: dict):
 def make_tts(slug: str, body: dict):
     ids = set(body.get("ids") or [])
     redo = bool(body.get("redo"))
-    fields = {k: body[k] for k in ("voice", "rate", "pitch") if k in body}
+    fields = {k: body[k] for k in ("voice", "rate", "pitch", "mood_voice") if k in body}
     if fields:
         update_project(slug, fields)
 
@@ -905,7 +1144,8 @@ def make_tts(slug: str, body: dict):
 
         def one(s):
             f = ad / f"{s['id']}_{uuid.uuid4().hex[:4]}.mp3"
-            return s, f, tts.synth(s["text"], p["voice"], f, int(p.get("rate", 0)), int(p.get("pitch", 0)))
+            dr, dp, dv = tts.mood_adjust(s.get("mood")) if p.get("mood_voice", True) else (0, 0, 0)
+            return s, f, tts.synth(s["text"], p["voice"], f, int(p.get("rate", 0)) + dr, int(p.get("pitch", 0)) + dp, dv)
 
         # várias cenas ao mesmo tempo: a voz vem da internet, o tempo é quase todo espera
         with ThreadPoolExecutor(max_workers=6) as pool:
@@ -1049,7 +1289,8 @@ def do_render(slug: str, body: dict):
         else:
             job["message"] = "Juntando tudo no vídeo final..."
             out = outd / f"{base}.mp4"
-            music = Path(ex["music"]) if ex.get("music") and Path(ex["music"]).is_file() else None
+            mpath = resolve_music(ex.get("music") or "", slug)
+            music = Path(mpath) if mpath else None
             render.concat(segs, out, music, float(ex.get("music_vol", 0.12)))
             res = {"file": str(out), "folder": str(outd), "kind": "mp4",
                    "url": f"/files/{slug}/saida/{out.name}?v={int(time.time())}"}
@@ -1106,7 +1347,8 @@ def export_capcut(slug: str, body: dict):
                                   captions=bool(ex.get("captions")), caption_pos=ex.get("caption_pos", "bottom"),
                                   background=ex.get("background", "blur"),
                                   blur={0: 0.0625, 1: 0.375, 2: 0.75}.get(min(2, int(ex.get("blur", 40)) // 30), 0.375),
-                                  music=ex.get("music") or None, music_vol=float(ex.get("music_vol", 0.12)),
+                                  music=resolve_music(ex.get("music") or "", slug), music_vol=float(ex.get("music_vol", 0.12)),
+                                  sfx=sfx_plan(ex.get("sfx", "algumas"), len(items), float(ex.get("sfx_vol", 0.35))),
                                   progress=prog)
         res["kind"] = "capcut"
         with lock:

@@ -131,7 +131,9 @@ async function createWindow() {
 
 ipcMain.handle('pick', async (_e, kind) => {
   const opts = {
-    images: { properties: ['openFile', 'multiSelections'], filters: [{ name: 'Imagens', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'avif'] }] },
+    images: { properties: ['openFile', 'multiSelections'], filters: [{ name: 'Imagens, ZIP, CBZ ou PDF', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'avif', 'zip', 'cbz', 'pdf'] }] },
+    chapters: { properties: ['openFile', 'multiSelections'], filters: [{ name: 'Capítulos (ZIP, CBZ ou PDF)', extensions: ['zip', 'cbz', 'pdf'] }] },
+    video: { properties: ['openFile', 'multiSelections'], filters: [{ name: 'Vídeos', extensions: ['mp4', 'mov', 'webm', 'mkv'] }] },
     folder: { properties: ['openDirectory'] },
     audio: { properties: ['openFile'], filters: [{ name: 'Áudio', extensions: ['mp3', 'wav', 'm4a', 'ogg', 'aac', 'flac'] }] },
   }[kind];

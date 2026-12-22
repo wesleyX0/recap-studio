@@ -5,6 +5,8 @@ contextBridge.exposeInMainWorld('desktop', {
   pickImages: () => ipcRenderer.invoke('pick', 'images'),
   pickFolder: () => ipcRenderer.invoke('pick', 'folder'),
   pickAudio: () => ipcRenderer.invoke('pick', 'audio'),
+  pickChapters: () => ipcRenderer.invoke('pick', 'chapters'),
+  pickVideo: () => ipcRenderer.invoke('pick', 'video'),
   openPath: p => ipcRenderer.invoke('open-path', p),
   showItem: p => ipcRenderer.invoke('show-item', p),
   openExternal: url => ipcRenderer.invoke('open-external', url),

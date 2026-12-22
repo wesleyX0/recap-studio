@@ -208,7 +208,7 @@ async function showHome() {
     root.innerHTML = `${banner}<div class="empty-home">
       <svg viewBox="0 0 64 64" width="72" height="72"><rect width="64" height="64" rx="16" style="fill:var(--accent)"/><rect x="14" y="16" width="20" height="32" rx="4" fill="#fff"/><rect x="38" y="16" width="12" height="14" rx="3" fill="#fff" opacity=".75"/><path d="M40 36.5v9l8-4.5z" fill="#fff"/></svg>
       <h2>Crie seu primeiro recap</h2><p>Transforme um capítulo de manhwa em vídeo narrado, pronto pro YouTube.</p>
-      <button class="btn primary lg" id="bNew">${icon('plus')} Novo capítulo</button>
+      <div style="display:flex;gap:10px;justify-content:center"><button class="btn primary lg" id="bNew">${icon('plus')} Novo capítulo</button><button class="btn lg" id="bBatch">${icon('layers')} Vários capítulos</button></div>
       <div class="howto">
         <div><b><em>1</em>Importe</b><span>Arraste as páginas do capítulo.</span></div>
         <div><b><em>2</em>Corte</b><span>Os quadros são encontrados sozinhos.</span></div>
@@ -217,7 +217,7 @@ async function showHome() {
       </div></div>`;
   } else {
     root.innerHTML = `${banner}<div class="home-head"><div class="grow"><h1>Seus capítulos</h1><p>${list.length} ${list.length === 1 ? 'capítulo' : 'capítulos'} · salvos em ${esc(S.settings?.data_dir || '')}</p></div>
-      <button class="btn" id="bFolder">${icon('folder')} Abrir pasta</button><button class="btn primary" id="bNew">${icon('plus')} Novo capítulo</button></div>
+      <button class="btn" id="bFolder">${icon('folder')} Abrir pasta</button><button class="btn" id="bBatch">${icon('layers')} Vários capítulos</button><button class="btn primary" id="bNew">${icon('plus')} Novo capítulo</button></div>
       <div class="grid"></div>`;
     const grid = $('.grid', root);
     grid.appendChild(Object.assign(html(`<div class="card new"><div><div class="plus">${icon('plus', 'lg')}</div>Novo capítulo</div></div>`), { onclick: newChapter }));
@@ -244,9 +244,71 @@ async function showHome() {
     }
   }
   $('#bNew', root).onclick = newChapter;
+  if ($('#bBatch', root)) $('#bBatch', root).onclick = () => batchDialog(list);
   if ($('#bKey', root)) $('#bKey', root).onclick = () => openSettings(true);
   if ($('#bOll', root)) $('#bOll', root).onclick = () => setupOllama();
   if ($('#bFolder', root)) $('#bFolder', root).onclick = () => D ? D.openPath(S.settings.data_dir) : toast(S.settings.data_dir);
+}
+
+/* ---------- vários capítulos de uma vez ---------- */
+async function batchDialog(list) {
+  const series = await api('/api/series').catch(() => []);
+  let paths = [], lang = 'pt';
+  const steps = { detect: true, script: true, tts: true, capcut: true };
+  const pending = (list || []).filter(p => !p.exported);
+  const m = modal({
+    title: 'Vários capítulos de uma vez', sub: 'O app corta, escreve, narra e manda cada capítulo pro CapCut, um atrás do outro.', ic: 'layers', cls: 'wide',
+    body: `<div class="mbody">
+      <div class="section-t">1. Capítulos novos</div>
+      <div class="drop" id="bDrop" style="padding:22px"><div class="big">${icon('upload', 'lg')}</div>
+        <p style="margin-bottom:12px">Arraste aqui os arquivos <b>ZIP, CBZ ou PDF</b> (um por capítulo)<br>ou uma pasta com <b>uma subpasta por capítulo</b>.</p>
+        <div style="display:flex;gap:8px;justify-content:center"><button class="btn" id="bFiles">${icon('upload')} Escolher arquivos</button><button class="btn" id="bDir">${icon('folder')} Escolher pasta</button></div></div>
+      <div id="bList" class="hint" style="margin:8px 0 4px"></div>
+      <div class="row2"><div class="field"><label>Série</label><input class="input" id="bSeries" list="bSer" placeholder="Ex.: Solo Leveling"><datalist id="bSer">${series.map(s => `<option value="${esc(s)}">`).join('')}</datalist></div>
+        <div class="field"><label>Idioma da narração</label><div class="seg" id="bLang">${Object.keys(LANG_NAMES).map((k, i) => `<button data-v="${k}" class="${i === 0 ? 'on' : ''}">${LANG_NAMES[k]}</button>`).join('')}</div></div></div>
+      ${pending.length ? `<div class="section-t" style="margin-top:6px">ou capítulos que você já criou</div>
+        <div class="bpick">${pending.map(p => `<label class="check"><input type="checkbox" value="${esc(p.slug)}"><div><b>${esc(p.name)}</b><span>${esc(p.series || 'Sem série')} · ${p.scenes ? p.scenes + ' cenas' : p.pages + ' páginas'}</span></div></label>`).join('')}</div>` : ''}
+      <div class="section-t" style="margin-top:12px">2. O que fazer em cada um</div>
+      <div class="chips" id="bSteps">${[['detect', 'Cortar as cenas'], ['script', 'Escrever o roteiro'], ['tts', 'Narrar'], ['capcut', 'Mandar pro CapCut']].map(([k, l]) => `<button class="chip on" data-v="${k}">${icon('check', 'sm')} ${l}</button>`).join('')}</div>
+      <div class="hint" style="margin-top:8px">Usa as configurações do último capítulo da série (voz, efeitos, música, formato). Os nomes dos personagens e a memória passam de um capítulo pro outro.</div>
+    </div>`,
+    foot: `<div class="grow"></div><button class="btn" data-close>Cancelar</button><button class="btn primary" id="bGo">${icon('sparkles')} Começar</button>`,
+  });
+  const el = m.el;
+  const showList = () => { $('#bList', el).innerHTML = paths.length ? `${icon('check', 'sm')} ${paths.length} ${paths.length === 1 ? 'item escolhido' : 'itens escolhidos'}: ${paths.map(p => esc(p.split(/[\\/]/).pop())).join(', ')}` : ''; };
+  const drop = $('#bDrop', el);
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (!D) { toast('Disponível no app instalado.'); return; } paths = paths.concat([...e.dataTransfer.files].map(f => D.pathForFile(f)).filter(Boolean)); showList(); };
+  $('#bFiles', el).onclick = async () => { if (!D) { toast('Disponível no app instalado.'); return; } const p = await (D.pickChapters ? D.pickChapters() : D.pickImages()); paths = paths.concat(p); showList(); };
+  $('#bDir', el).onclick = async () => { if (!D) { toast('Disponível no app instalado.'); return; } const p = await D.pickFolder(); paths = paths.concat(p); showList(); };
+  $$('#bLang button', el).forEach(b => b.onclick = () => { lang = b.dataset.v; $$('#bLang button', el).forEach(x => x.classList.toggle('on', x === b)); });
+  $$('#bSteps .chip', el).forEach(b => b.onclick = () => { steps[b.dataset.v] = !steps[b.dataset.v]; b.classList.toggle('on', steps[b.dataset.v]); });
+  $('#bGo', el).onclick = async () => {
+    const picked = $$('.bpick input:checked', el).map(x => x.value);
+    const st = Object.keys(steps).filter(k => steps[k]);
+    if (!paths.length && !picked.length) { toast('Escolha os capítulos primeiro.', 'bad'); return; }
+    if (!st.length) { toast('Marque pelo menos uma etapa.', 'bad'); return; }
+    if (st.includes('script') && !S.settings.has_key) { m.close(); toast('Conecte uma IA antes de escrever os roteiros.', 'bad'); openSettings(); return; }
+    m.close();
+    let slugs = picked;
+    if (paths.length) {
+      const r = await runJob('/api/batch/import', { paths, series: $('#bSeries', el).value.trim(), lang }, { label: 'Importando os capítulos...' });
+      if (!r) { showHome(); return; }
+      const sk = r.chapters.reduce((a, c) => a + c.skipped, 0);
+      toast(`${r.chapters.length} capítulos importados.${sk ? ` ${sk} páginas de créditos ou repetidas puladas.` : ''}`, 'ok');
+      slugs = slugs.concat(r.chapters.map(c => c.slug));
+      showHome();
+    }
+    const r = await runJob('/api/batch/run', { slugs, steps: st }, { label: 'Fazendo os capítulos...' });
+    showHome();
+    if (!r) return;
+    const msg = `${r.done.length} ${r.done.length === 1 ? 'capítulo pronto' : 'capítulos prontos'}${st.includes('capcut') ? ' no CapCut' : ''}.`;
+    if (r.failed.length) {
+      modal({ title: 'Alguns capítulos deram erro', ic: 'alert', body: `<p>${msg}</p>${r.failed.map(f => `<div class="check callout warn">${icon('alert')}<div><b>${esc(f.name)}</b><span>${esc(f.error)}</span></div></div>`).join('')}<p class="hint">Abra o capítulo pra ver e tentar de novo. O erro também ficou salvo no erros.log.</p>`,
+        foot: '<div class="grow"></div><button class="btn primary" data-close>Ok</button>' });
+    } else toast(msg, 'ok');
+  };
 }
 
 async function newChapter() {
@@ -719,18 +781,23 @@ function setupDrop(el) {
     const files = [...e.dataTransfer.files];
     if (D) { const paths = files.map(f => D.pathForFile(f)).filter(Boolean); if (paths.length) return importPaths(paths); }
     const fd = new FormData(); files.forEach(f => fd.append('files', f, f.name));
-    const r = await api(`/api/projects/${S.P.slug}/pages`, { method: 'POST', body: fd });
-    toast(`${r.added} imagens importadas.`, 'ok'); reloadProject();
+    try { importToast(await api(`/api/projects/${S.P.slug}/pages`, { method: 'POST', body: fd })); } catch (err) { toast(err.message, 'bad'); }
+    reloadProject();
   };
 }
+function importToast(r) {
+  const sk = r.skipped ? ` ${r.skipped} ${r.skipped === 1 ? 'página de créditos ou repetida foi pulada' : 'páginas de créditos ou repetidas foram puladas'}.` : '';
+  toast(r.added ? `${r.added} páginas importadas.${sk}` : 'Nenhuma imagem encontrada aí.', r.added ? 'ok' : 'bad');
+}
 async function importPaths(paths) {
-  const r = await post(`/api/projects/${S.P.slug}/import_paths`, { paths });
-  toast(r.added ? `${r.added} imagens importadas.` : 'Nenhuma imagem encontrada aí.', r.added ? 'ok' : 'bad');
+  let r;
+  try { r = await post(`/api/projects/${S.P.slug}/import_paths`, { paths }); } catch (e) { toast(e.message, 'bad'); return; }
+  importToast(r);
   await reloadProject();
 }
 async function pickImages() {
   if (D) { const p = await D.pickImages(); if (p.length) importPaths(p); return; }
-  const inp = html('<input type="file" multiple accept="image/*">');
+  const inp = html('<input type="file" multiple accept="image/*,.zip,.cbz,.pdf">');
   inp.onchange = async () => { const fd = new FormData(); [...inp.files].forEach(f => fd.append('files', f, f.name)); await api(`/api/projects/${S.P.slug}/pages`, { method: 'POST', body: fd }); reloadProject(); };
   inp.click();
 }
@@ -787,9 +854,12 @@ async function scriptDialog(ids) {
         <div class="field" style="margin-top:12px"><label>Instruções extras <span class="faint" style="font-weight:500">(opcional)</span></label><textarea class="textarea" id="sGuid" rows="3" placeholder="Ex.: chame o protagonista de Jin-Woo, use um tom de suspense, termine com um gancho pro próximo capítulo.">${esc(P.guidance)}</textarea></div>
       </div>
       <div class="mbody" style="background:var(--surface-2)">
-        <div class="section-t">Memória da série</div>
-        <p class="hint" style="margin:0 0 10px">O que a IA já sabe: personagens, relações e história até aqui. Ela atualiza sozinha a cada capítulo, e você pode corrigir.</p>
-        <textarea class="textarea" id="sMem" rows="14" placeholder="Vazia. Ela é preenchida depois do primeiro roteiro.">${esc(P.memory)}</textarea>
+        <div class="section-t">Personagens da série</div>
+        <p class="hint" style="margin:0 0 8px">Um por linha, no formato <b>Nome = quem é</b>. A IA usa sempre esses nomes, do jeito que estão escritos. Nomes novos que aparecerem no capítulo entram sozinhos aqui, e você pode corrigir.</p>
+        <textarea class="textarea" id="sNames" rows="6" placeholder="Ex.:&#10;Sung Jinwoo = protagonista, caçador rank E&#10;Cha Hae-In = caçadora rank S">${esc(P.names || '')}</textarea>
+        <div class="section-t" style="margin-top:14px">Memória da série</div>
+        <p class="hint" style="margin:0 0 10px">O que a IA já sabe: relações e história até aqui. Ela atualiza sozinha a cada capítulo, e você pode corrigir.</p>
+        <textarea class="textarea" id="sMem" rows="7" placeholder="Vazia. Ela é preenchida depois do primeiro roteiro.">${esc(P.memory)}</textarea>
       </div></div>`,
     foot: `<div class="note">${icon(st.provider === 'ollama' ? 'cpu' : 'sparkles', 'sm')}${st.has_key ? esc(aiLabel(st)) : '<span style="color:var(--bad)">Falta conectar a chave da IA</span>'}</div>
       <div class="grow"></div><button class="btn" data-close>Cancelar</button><button class="btn primary" id="sGo">${icon('sparkles')} Gerar roteiro</button>`,
@@ -812,7 +882,7 @@ async function scriptDialog(ids) {
     if (willOverwrite && !(await confirmBox('Reescrever falas?', `${willOverwrite} cenas já têm texto e serão reescritas pela IA.`, 'Reescrever'))) return;
     const series = $('#sSeries', m.el).value.trim();
     if (series !== P.series) S.P = await put('/api/projects/' + P.slug, { series });
-    const body = { ids: target, lang: $('#sLang', m.el).value, style, guidance: $('#sGuid', m.el).value, restructure: $('#sRestr', m.el).checked, memory: $('#sMem', m.el).value };
+    const body = { ids: target, lang: $('#sLang', m.el).value, style, guidance: $('#sGuid', m.el).value, restructure: $('#sRestr', m.el).checked, memory: $('#sMem', m.el).value, names: $('#sNames', m.el).value };
     m.close();
     if (body.lang !== P.lang) { await ensureVoiceForLang(body.lang); }
     runJob(`/api/projects/${P.slug}/script`, body, { label: 'Escrevendo o roteiro...', refresh: true, onDone: r => toast(`Roteiro pronto: ${r.scenes} cenas. Revise e edite à vontade.`, 'ok') });
@@ -847,6 +917,7 @@ async function voiceDialog(ids) {
       <div class="field"><label>Voz · ${LANG_NAMES[P.lang]}</label><div style="display:flex;gap:8px"><select class="select" id="vVoice"><option>Carregando vozes...</option></select><button class="btn" id="vTest" style="flex:none">${icon('play', 'sm')} Ouvir</button></div></div>
       <div class="row2"><div class="field"><label>Velocidade <b id="rv" style="color:var(--text)">${P.rate > 0 ? '+' : ''}${P.rate}%</b></label><input type="range" id="vRate" min="-30" max="50" step="5" value="${P.rate}"></div>
         <div class="field"><label>Tom <b id="pv" style="color:var(--text)">${P.pitch > 0 ? '+' : ''}${P.pitch} Hz</b></label><input type="range" id="vPitch" min="-20" max="20" step="2" value="${P.pitch}"></div></div>
+      <div class="toggle-row"><div><b>Voz no clima da cena</b><span>Fala mais devagar e grave nas cenas tensas e tristes, e com mais energia nas épicas. O clima vem do roteiro da IA.</span></div><label class="switch"><input type="checkbox" id="vMood" ${P.mood_voice !== false ? 'checked' : ''}><i></i></label></div>
       </div>`,
     foot: `<div class="note">${icon('info', 'sm')} Dica: recaps rendem melhor com velocidade +10% a +20%.</div><div class="grow"></div><button class="btn" data-close>Cancelar</button><button class="btn primary" id="vGo">${icon('mic')} Gerar narração</button>`,
   });
@@ -854,7 +925,9 @@ async function voiceDialog(ids) {
   const sel = $('#vVoice', m.el);
   try {
     const vs = await loadVoices(P.lang);
-    sel.innerHTML = vs.map(v => `<option value="${esc(v.id)}">${esc(voiceName(v.id))} · ${v.gender === 'Male' ? 'masculina' : 'feminina'} · ${esc(v.locale)}</option>`).join('');
+    const opt = v => `<option value="${esc(v.id)}">${esc(voiceName(v.id))} · ${v.gender === 'Male' ? 'masculina' : 'feminina'} · ${esc(v.locale)}</option>`;
+    const nat = vs.filter(v => v.natural), rest = vs.filter(v => !v.natural);
+    sel.innerHTML = (nat.length ? `<optgroup label="Mais naturais">${nat.map(opt).join('')}</optgroup>` : '') + `<optgroup label="Outras vozes">${rest.map(opt).join('')}</optgroup>`;
     if (!vs.some(v => v.id === voice) && vs.length) voice = vs[0].id;
     sel.value = voice;
   } catch (e) { sel.innerHTML = '<option>Sem conexão com o serviço de voz</option>'; toast(e.message, 'bad'); }
@@ -874,7 +947,7 @@ async function voiceDialog(ids) {
   };
   $('#vGo', m.el).onclick = () => {
     if (testAudio) testAudio.pause();
-    const body = { voice, rate: +$('#vRate', m.el).value, pitch: +$('#vPitch', m.el).value, ids: scope === 'sel' ? ids : [], redo: scope !== 'missing' };
+    const body = { voice, rate: +$('#vRate', m.el).value, pitch: +$('#vPitch', m.el).value, mood_voice: $('#vMood', m.el).checked, ids: scope === 'sel' ? ids : [], redo: scope !== 'missing' };
     if (scope === 'missing' && !missing) { toast('Todas as cenas com texto já têm voz.'); return; }
     m.close();
     runJob(`/api/projects/${P.slug}/tts`, body, { label: 'Narrando...', refresh: true, onDone: r => toast(`Narração pronta (${r.done} cenas).`, 'ok') });
@@ -940,7 +1013,7 @@ async function openExport() {
   const total = scenes.reduce((a, s) => a + (s.dur || ex.silent_dur) + ex.gap, 0);
   let st = { found: true, running: false, dir: '' };
   try { st = await api('/api/capcut/status'); } catch (e) { }
-  const m = modal({ cls: 'wide', title: 'Exportar para o CapCut', sub: 'O projeto aparece pronto na tela inicial do CapCut, já editado.', ic: 'export',
+  const m = modal({ onClose: () => window._musStop && window._musStop(), cls: 'wide', title: 'Exportar para o CapCut', sub: 'O projeto aparece pronto na tela inicial do CapCut, já editado.', ic: 'export',
     body: `<div class="mbody">
       <div class="capsum">
         <div class="capthumbs">${scenes.slice(0, 6).map(s => `<img src="/files/${P.slug}/scenes/${s.id}_t.jpg?v=${s.img_v || ''}">`).join('')}</div>
@@ -958,8 +1031,12 @@ async function openExport() {
         <div class="field"><label>Pausa entre falas</label><select class="select" id="eGap"><option value="0">Nenhuma</option><option value="0.15">Curta</option><option value="0.25">Normal</option><option value="0.5">Longa</option></select></div></div>
       <div class="toggle-row"><div><b>Legendas</b><span>Coloca o texto da narração numa faixa de legenda, editável no CapCut</span></div><label class="switch"><input type="checkbox" id="eCap" ${ex.captions ? 'checked' : ''}><i></i></label></div>
       <div class="field ${ex.captions ? '' : 'hidden'}" id="capPosF"><div class="seg" id="ePos"><button data-v="bottom">Embaixo</button><button data-v="middle">No meio</button><button data-v="top">Em cima</button></div></div>
-      <div class="field"><label>Música de fundo (opcional)</label><div style="display:flex;gap:8px"><input class="input" id="eMus" value="${esc(ex.music)}" placeholder="Nenhuma" readonly><button class="btn icon" id="eMusPick" title="Escolher">${icon('music')}</button><button class="btn icon" id="eMusClr" title="Remover">${icon('x')}</button></div></div>
+      <div class="section-t">Música e efeitos</div>
+      <div class="field"><label>Música de fundo</label><div style="display:flex;gap:8px"><select class="select" id="eMusSel"></select><button class="btn icon" id="eMusPlay" title="Ouvir">${icon('play')}</button><button class="btn icon" id="eMusPick" title="Escolher um arquivo">${icon('folder')}</button></div>
+        <div class="hint" id="eMusHint">Músicas do app são originais, sem direitos autorais. Pra ter mais opções, coloque músicas na <a href="#" class="link" id="eMusDir">pasta Músicas</a>. Músicas grátis e liberadas pra monetizar: <a href="#" class="link" id="eYtLib">Biblioteca de Áudio do YouTube</a>.</div></div>
       <div class="field ${ex.music ? '' : 'hidden'}" id="musVolF"><label>Volume da música <b id="mv" style="color:var(--text)">${Math.round(ex.music_vol * 100)}%</b></label><input type="range" id="eMusVol" min="2" max="40" value="${Math.round(ex.music_vol * 100)}"></div>
+      <div class="field"><label>Som de transição ("whoosh") nas trocas de cena</label><div class="seg" id="eSfx"><button data-v="nenhum">Nenhum</button><button data-v="algumas">A cada 3 cenas</button><button data-v="todas">Em todas</button></div>
+        <div class="hint">Também coloca um som de impacto no começo do vídeo. Tudo fica numa faixa "Efeitos" no CapCut, dá pra apagar ou mover.</div></div>
       <div id="expArea"></div></div>`,
     foot: `<div class="grow"></div><button class="btn" data-close>Fechar</button><button class="btn primary" id="xGo">${icon('export')} Enviar para o CapCut</button>`,
   });
@@ -977,8 +1054,35 @@ async function openExport() {
   $$('#eBg button', el).forEach(b => b.onclick = () => { ex.background = b.dataset.v; segSet('eBg', ex.background); });
   $('#eCap', el).onchange = e => { ex.captions = e.target.checked; $('#capPosF', el).classList.toggle('hidden', !ex.captions); };
   $$('#ePos button', el).forEach(b => b.onclick = () => { ex.caption_pos = b.dataset.v; segSet('ePos', ex.caption_pos); });
-  $('#eMusPick', el).onclick = async () => { if (!D) { toast('Disponível no app instalado.'); return; } const p = await D.pickAudio(); if (p.length) { ex.music = p[0]; $('#eMus', el).value = p[0]; $('#musVolF', el).classList.remove('hidden'); } };
-  $('#eMusClr', el).onclick = () => { ex.music = ''; $('#eMus', el).value = ''; $('#musVolF', el).classList.add('hidden'); };
+  const mus = await api('/api/music').catch(() => ({ builtin: [], files: [], folder: '' }));
+  const fillMus = () => {
+    const custom = ex.music && !ex.music.startsWith('builtin:') && ex.music !== 'pasta';
+    $('#eMusSel', el).innerHTML = `<option value="">Sem música</option>
+      <optgroup label="Músicas do app">${mus.builtin.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</optgroup>
+      <optgroup label="Minhas músicas"><option value="pasta">Uma da pasta Músicas, sorteada (${mus.files.length})</option>${custom ? `<option value="${esc(ex.music)}">${esc(ex.music.split(/[\\/]/).pop())}</option>` : ''}</optgroup>`;
+    $('#eMusSel', el).value = ex.music || '';
+    $('#musVolF', el).classList.toggle('hidden', !ex.music);
+    $('#eMusPlay', el).disabled = !(ex.music || '').startsWith('builtin:');
+  };
+  fillMus();
+  let player = null;
+  const stopPlay = () => { if (player) { player.pause(); player = null; $('#eMusPlay', el).innerHTML = icon('play'); } };
+  $('#eMusSel', el).onchange = e => { stopPlay(); ex.music = e.target.value; if (ex.music === 'pasta' && !mus.files.length) toast('A pasta Músicas está vazia. Coloque músicas lá primeiro.', 'bad'); fillMus(); };
+  $('#eMusPlay', el).onclick = () => {
+    if (player) { stopPlay(); return; }
+    player = new Audio('/api/music/preview?id=' + encodeURIComponent(ex.music)); player.volume = 0.6; player.play();
+    player.onended = stopPlay; $('#eMusPlay', el).innerHTML = icon('x');
+  };
+  window._musStop = stopPlay;
+  $('#eMusPick', el).onclick = async () => { if (!D) { toast('Disponível no app instalado.'); return; } const p = await D.pickAudio(); if (p.length) { ex.music = p[0]; fillMus(); } };
+  $('#eMusDir', el).onclick = e => { e.preventDefault(); D ? D.openPath(mus.folder) : toast(mus.folder); };
+  $('#eYtLib', el).onclick = e => { e.preventDefault(); const u = 'https://studio.youtube.com/channel/UC/music'; D ? D.openExternal(u) : window.open(u); };
+  ex.sfx = ex.sfx || 'algumas';
+  segSet('eSfx', ex.sfx);
+  $$('#eSfx button', el).forEach(b => b.onclick = () => {
+    ex.sfx = b.dataset.v; segSet('eSfx', ex.sfx);
+    if (ex.sfx !== 'nenhum') { const a = new Audio('/api/music/preview?id=sfx:whoosh1'); a.volume = 0.5; a.play().catch(() => { }); }
+  });
   $('#eMusVol', el).oninput = e => $('#mv', el).textContent = e.target.value + '%';
   $('#eMusVol', el).onchange = e => { ex.music_vol = +e.target.value / 100; };
   const area = $('#expArea', el), go = $('#xGo', el);

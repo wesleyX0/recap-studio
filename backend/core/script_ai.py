@@ -299,10 +299,15 @@ def _field(it: dict, *names) -> str:
     return ""
 
 
-def read_scenes(provider: str, cfg: dict, scenes: list[tuple[int, Image.Image]], lang: str, stop=None) -> dict[int, str]:
+def read_scenes(provider: str, cfg: dict, scenes: list[tuple[int, Image.Image]], lang: str, stop=None,
+                names: str = "") -> dict[int, str]:
     """Lê os quadros uma vez (falas + o que acontece). O roteiro depois é escrito só com esse texto."""
     L = lang if lang in READ_PROMPT else "en"
     parts: list[dict] = [{"text": READ_PROMPT[L]}]
+    fixed = parse_names(names)
+    if fixed:
+        parts.append({"text": {"pt": "Nomes dos personagens desta série (use esta grafia): ", "es": "Nombres de los personajes (usa esta grafía): ",
+                               "en": "Character names in this series (use this spelling): "}[L] + ", ".join(n for n, _ in fixed)})
     for num, img in scenes:
         parts.append({"text": f"CENA {num}"})
         parts.append(_img_part(img, 640 if provider == "ollama" else 768))
@@ -364,9 +369,9 @@ MEMORY_RULE = {
     "en": "Keep a SERIES MEMORY: characters, relationships, powers and the plot so far. Update it and return it (max ~200 words).",
 }
 FINAL = {
-    "pt": 'Responda só com JSON, exatamente assim: {"lines": [{"scene": NÚMERO_DA_CENA, "text": "frase em português"}], "memory": "..."}. Use os números das cenas que recebeu. Lembre: português do Brasil.',
-    "es": 'Responde solo con JSON, así: {"lines": [{"scene": NÚMERO, "text": "frase en español"}], "memory": "..."}. Usa los números de escena recibidos.',
-    "en": 'Return JSON only, exactly: {"lines": [{"scene": NUMBER, "text": "..."}], "memory": "..."}. Use the scene numbers you received.',
+    "pt": 'Responda só com JSON, exatamente assim: {"lines": [{"scene": NÚMERO_DA_CENA, "text": "frase em português", "mood": "normal"}], "memory": "...", "characters": []}. Use os números das cenas que recebeu. Lembre: português do Brasil.',
+    "es": 'Responde solo con JSON, así: {"lines": [{"scene": NÚMERO, "text": "frase en español", "mood": "normal"}], "memory": "...", "characters": []}. Usa los números de escena recibidos.',
+    "en": 'Return JSON only, exactly: {"lines": [{"scene": NUMBER, "text": "...", "mood": "normal"}], "memory": "...", "characters": []}. Use the scene numbers you received.',
 }
 TONES = {
     "pt": {"natural": "natural e claro, como um amigo contando a história", "dramatico": "dramático e intenso",
@@ -397,9 +402,59 @@ def clean_line(text: str) -> str:
     return re.sub(r"\s+", " ", t)
 
 
+NAMES_RULE = {
+    "pt": "PERSONAGENS (nomes fixos, use EXATAMENTE estes nomes e grafias, nunca troque, traduza ou invente outro nome para eles):\n",
+    "es": "PERSONAJES (nombres fijos, usa EXACTAMENTE estos nombres, nunca los cambies ni inventes otros):\n",
+    "en": "CHARACTERS (fixed names, use EXACTLY these names and spellings, never change, translate or invent other names):\n",
+}
+CHARS_RULE = {
+    "pt": 'Em "characters", liste personagens com nome que aparecem nestas cenas e NÃO estão na lista de nomes fixos: [{"name": "Nome", "who": "quem é, em poucas palavras"}]. Só nomes que aparecem escritos nas falas. Lista vazia se não tiver.',
+    "es": 'En "characters", lista personajes con nombre que aparecen y NO están en la lista fija: [{"name": "Nombre", "who": "quién es"}]. Solo nombres escritos en los diálogos. Lista vacía si no hay.',
+    "en": 'In "characters", list named characters who appear and are NOT in the fixed list: [{"name": "Name", "who": "who they are"}]. Only names written in the dialogue. Empty list if none.',
+}
+
+
+def parse_names(text: str) -> list[tuple[str, str]]:
+    """'Nome = quem é' por linha -> [(nome, quem)]."""
+    out = []
+    for line in (text or "").splitlines():
+        line = line.strip().lstrip("-•*").strip()
+        if not line:
+            continue
+        name, _, who = line.partition("=")
+        if not who and " - " in line:
+            name, _, who = line.partition(" - ")
+        name = name.strip()
+        if name:
+            out.append((name, who.strip()))
+    return out
+
+
+def merge_names(text: str, found) -> str:
+    """Junta nomes novos que a IA achou na lista (sem repetir nem mexer nos que já estão)."""
+    have = {n.lower() for n, _ in parse_names(text)}
+    add = []
+    for it in found or []:
+        if isinstance(it, str):
+            name, who = it, ""
+        elif isinstance(it, dict):
+            name, who = str(it.get("name") or it.get("nome") or ""), str(it.get("who") or it.get("quem") or "")
+        else:
+            continue
+        name = clean_line(name)[:40]
+        if not name or name.lower() in have or len(name.split()) > 4:
+            continue
+        have.add(name.lower())
+        add.append(f"{name} = {clean_line(who)[:80]}" if who.strip() else name)
+    if not add:
+        return text
+    return (text.rstrip() + "\n" if text.strip() else "") + "\n".join(add)
+
+
 def write_script(provider: str, cfg: dict, scenes: list, lang: str,
                  style: str, guidance: str, memory: str, previous: str = "",
-                 restructure: bool = False, readings: dict | None = None, stop=None) -> dict:
+                 restructure: bool = False, readings: dict | None = None, stop=None,
+                 names: str = "") -> dict:
     """Recebe [(numero_da_cena, imagem)] e devolve {"lines": {num: texto}, "memory": str}.
     Com readings ({num: texto lido}), escreve só a partir do texto: bem mais rápido."""
     L = lang if lang in PROMPTS else "en"
@@ -413,7 +468,14 @@ def write_script(provider: str, cfg: dict, scenes: list, lang: str,
     if guidance.strip():
         rules += {"pt": "\nInstruções extras do criador: ", "es": "\nInstrucciones extra: ",
                   "en": "\nExtra instructions: "}[L] + guidance.strip()
+    rules += "\n" + CHARS_RULE[L]
+    rules += "\n" + {"pt": 'Em "mood" diga o clima da cena para a voz do narrador: normal, calmo, tenso, epico, triste, engracado ou misterio.',
+                      "es": 'En "mood" indica el clima de la escena para la voz: normal, calmo, tenso, epico, triste, engracado o misterio.',
+                      "en": 'In "mood" give the scene mood for the narrator voice: normal, calmo, tenso, epico, triste, engracado or misterio.'}[L]
     parts: list[dict] = [{"text": rules}]
+    fixed = parse_names(names)
+    if fixed:
+        parts.append({"text": NAMES_RULE[L] + "\n".join(f"- {n}" + (f": {w}" if w else "") for n, w in fixed)})
     if memory.strip():
         parts.append({"text": {"pt": "MEMÓRIA DA SÉRIE até agora:\n", "es": "MEMORIA DE LA SERIE:\n",
                                "en": "SERIES MEMORY so far:\n"}[L] + memory.strip()})
@@ -435,16 +497,24 @@ def write_script(provider: str, cfg: dict, scenes: list, lang: str,
     raw = _items(out, "lines")
     nums = [n for n, _ in scenes]
     got = []
+    moods_raw = {}
     for l in raw:
         try:
-            got.append((_num(l.get("scene", l.get("cena", l.get("n")))), clean_line(_field(l, "text", "texto", "narration", "narração", "line"))))
+            n_ = _num(l.get("scene", l.get("cena", l.get("n"))))
+            got.append((n_, clean_line(_field(l, "text", "texto", "narration", "narração", "line"))))
+            md = str(l.get("mood") or l.get("clima") or "").strip().lower()
+            if md:
+                moods_raw[len(got) - 1] = md
         except (TypeError, ValueError, AttributeError):
             continue
     if got and any(n not in nums for n, _ in got) and len(got) == len(nums):
         got = [(nums[i], t) for i, (_, t) in enumerate(got)]   # modelo numerou 1..k: usa a ordem
-    for n, t in got:
+    moods: dict[int, str] = {}
+    for i, (n, t) in enumerate(got):
         if n in nums:
             lines[n] = t
+            if i in moods_raw:
+                moods[n] = moods_raw[i]
     new_memory = (clean_line(out.get("memory", "") or out.get("memoria", "")) if isinstance(out, dict) else "") or memory
     if not any(lines.values()) and len(nums) > 2:
         raise RuntimeError("A IA não devolveu o roteiro. Resposta: " + json.dumps(out, ensure_ascii=False)[:600])
@@ -455,7 +525,8 @@ def write_script(provider: str, cfg: dict, scenes: list, lang: str,
             lines.update({n: t for n, t in fixed.items() if t})
         if new_memory and lang_score(new_memory, L) < 0.5:
             new_memory = translate(provider, cfg, {0: new_memory}, L, stop).get(0) or new_memory
-    return {"lines": lines, "memory": new_memory}
+    chars = (out.get("characters") or out.get("personagens") or []) if isinstance(out, dict) else []
+    return {"lines": lines, "memory": new_memory, "characters": chars if isinstance(chars, list) else [], "moods": moods}
 
 
 def translate(provider: str, cfg: dict, items: dict[int, str], lang: str, stop=None) -> dict[int, str]:

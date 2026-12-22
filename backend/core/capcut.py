@@ -183,7 +183,7 @@ def safe_name(name: str) -> str:
 def export_draft(*, drafts_dir: str, name: str, items: list[dict], W: int, H: int, fps: int = 30,
                  gap: float = 0.25, captions: bool = False, caption_pos: str = "bottom",
                  background: str = "blur", blur: float = 0.375, music: str | None = None,
-                 music_vol: float = 0.12, progress=None) -> dict:
+                 music_vol: float = 0.12, sfx: list | None = None, progress=None) -> dict:
     """items: [{"image": caminho, "audio": caminho|None, "dur": s, "effect": str, "text": str}]
     Devolve {"folder", "name", "duration"}."""
     root = Path(drafts_dir)
@@ -211,6 +211,7 @@ def export_draft(*, drafts_dir: str, name: str, items: list[dict], W: int, H: in
     mats.setdefault("material_animations", [])
 
     v_segs, a_segs, t_segs = [], [], []
+    cuts = []
     t = 0
     total = len(items)
     for i, it in enumerate(items):
@@ -250,6 +251,7 @@ def export_draft(*, drafts_dir: str, name: str, items: list[dict], W: int, H: in
                      "scale": {"x": 1.0, "y": 1.0}, "transform": {"x": 0.0, "y": y}}
             t_segs.append(_segment(tm["id"], t, dur, [], 14000, tclip, []))
         t += seg_dur
+        cuts.append(t)
         if progress:
             progress((i + 1) / total)
 
@@ -270,6 +272,32 @@ def export_draft(*, drafts_dir: str, name: str, items: list[dict], W: int, H: in
             m_segs.append(_segment(mm["id"], mt, d, [sp3["id"]], 0, None, [], src_dur=d, volume=music_vol))
             mt += d
         tracks.append(_track("audio", "Música", m_segs))
+    if sfx:
+        # sfx: [(posição: "start" ou índice do corte, caminho, volume, ponto do pico 0..1)]
+        f_segs, copied, busy_until = [], {}, -1
+        for pos, path, vol, peak in sfx:
+            src = Path(path)
+            if not src.is_file():
+                continue
+            if src not in copied:
+                dst = media / f"sfx_{src.stem}{src.suffix.lower()}"
+                shutil.copy2(src, dst)
+                copied[src] = (dst, _media_duration(dst) or SEC)
+            dst, sdur = copied[src]
+            at = 0 if pos == "start" else (cuts[pos] if pos < len(cuts) else None)
+            if at is None:
+                continue
+            st0 = max(0, at - int(sdur * peak))
+            if st0 < busy_until or st0 + sdur > t:
+                continue
+            fm = _audio(str(dst), sdur, "efeito")
+            mats["audios"].append(fm)
+            sp4 = _speed()
+            mats["speeds"].append(sp4)
+            f_segs.append(_segment(fm["id"], st0, sdur, [sp4["id"]], 0, None, [], src_dur=sdur, volume=vol))
+            busy_until = st0 + sdur
+        if f_segs:
+            tracks.append(_track("audio", "Efeitos", f_segs))
     if t_segs:
         tracks.append(_track("text", "Legendas", t_segs))
     content["tracks"] = tracks

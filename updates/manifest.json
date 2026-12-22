@@ -1,9 +1,11 @@
 {
-  "version": "2.9.0",
+  "version": "2.10.0",
   "notes": [
-    "Nova aba de IAs nas Configurações: conecte ChatGPT, Claude, DeepSeek, Groq ou OpenRouter pela chave da API",
-    "Escolha uma IA pra ler os quadros e outra pra escrever o roteiro (ex.: Gemini grátis lê, DeepSeek escreve)",
-    "IAs no seu PC: baixe, use ou apague modelos do Ollama com um clique"
+    "Vários capítulos de uma vez: o app corta, escreve, narra e manda cada um pro CapCut",
+    "Importa capítulos em ZIP, CBZ e PDF e pula sozinho as páginas de créditos e repetidas",
+    "Nomes fixos dos personagens por série",
+    "Músicas de fundo próprias do app (sem direitos autorais) e som de transição nas trocas de cena",
+    "Voz no clima da cena e vozes mais naturais primeiro na lista"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -13,7 +15,7 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "403db8e076cdbe7c067906b6c4d5b7a7753ca5c5bc1d3558c3f5d864ea426103"
+      "sha256": "97feb88c1ce2f7a7b274be1ea0c23813938624d884b89aafbef8340a7554ce9b"
     },
     {
       "path": "backend/core/__init__.py",
@@ -41,14 +43,64 @@
       "sha256": "cdf116f39b9eb37b0c79f71f03be3683e2940b1f9502592947f2dd1b87874d79"
     },
     {
+      "path": "backend/core/assets/music/calmo.m4a",
+      "url": "../backend/core/assets/music/calmo.m4a",
+      "sha256": "44f2ad9d3d71a0dcba7391216316c2d5ad70cef21edb93e108b906b5a888d1ec"
+    },
+    {
+      "path": "backend/core/assets/music/epico.m4a",
+      "url": "../backend/core/assets/music/epico.m4a",
+      "sha256": "bad89f7a8051bc68d26d42faf1d01f571606f9a6231bf89e8f63ed96e91e71a1"
+    },
+    {
+      "path": "backend/core/assets/music/misterio.m4a",
+      "url": "../backend/core/assets/music/misterio.m4a",
+      "sha256": "f3985fbb9c32ee6f336a79aad941eb2937b97360cff1a062544349ce5760e97d"
+    },
+    {
+      "path": "backend/core/assets/music/tensao.m4a",
+      "url": "../backend/core/assets/music/tensao.m4a",
+      "sha256": "f86c47d3af3834f4df1ef05931343b8381345d32ef6d6647463b6ca4dd88e95f"
+    },
+    {
+      "path": "backend/core/assets/music/triste.m4a",
+      "url": "../backend/core/assets/music/triste.m4a",
+      "sha256": "9330bec18f012fa9c7451712dde668a5efe7d919db7a5b15cccba525db91f69d"
+    },
+    {
+      "path": "backend/core/assets/sfx/impacto.m4a",
+      "url": "../backend/core/assets/sfx/impacto.m4a",
+      "sha256": "5a540eb2a957818ea095ccb688d24a353b4a1856ac9f5dcef05884ed032f3cb6"
+    },
+    {
+      "path": "backend/core/assets/sfx/whoosh1.m4a",
+      "url": "../backend/core/assets/sfx/whoosh1.m4a",
+      "sha256": "15be5d8fcba9a84fe2413bb7db6951612a0802ce95944ed97b23c6fe63a8d4d9"
+    },
+    {
+      "path": "backend/core/assets/sfx/whoosh2.m4a",
+      "url": "../backend/core/assets/sfx/whoosh2.m4a",
+      "sha256": "3341597b7963564068def83a0964293961347a5160859ba054a1d21cd0349ced"
+    },
+    {
+      "path": "backend/core/assets/sfx/whoosh3.m4a",
+      "url": "../backend/core/assets/sfx/whoosh3.m4a",
+      "sha256": "03dd456b45cffc86f68ba3d3a11c7d5a6dbdf120876ddfa723139531deb1e3a1"
+    },
+    {
       "path": "backend/core/capcut.py",
       "url": "../backend/core/capcut.py",
-      "sha256": "69d0f5b2c267cf8f8fa6ff71586993710626a978c8a1a2c59521ff65ac1635df"
+      "sha256": "9561fe07d74a21cd68e4b63739e95fd845c1ac5dafde772fbe5485ee9b40e14f"
     },
     {
       "path": "backend/core/ff.py",
       "url": "../backend/core/ff.py",
       "sha256": "f2a799b2f57d5e5923dde313fbef66eed0fdea3eb47b996b060851957620cff9"
+    },
+    {
+      "path": "backend/core/importer.py",
+      "url": "../backend/core/importer.py",
+      "sha256": "3ed7b6a86f98332a38f45302c3389e0615ce9cc8abe509153fab5e1c73748c23"
     },
     {
       "path": "backend/core/panels.py",
@@ -73,12 +125,12 @@
     {
       "path": "backend/core/script_ai.py",
       "url": "../backend/core/script_ai.py",
-      "sha256": "56cbd82da99e1803030c453df6c3e201ab105fdf791a27b1757446e3f58374af"
+      "sha256": "18406348f60842a83fa32882e2150a9a034b6dca7478e1e925862ac2eadff704"
     },
     {
       "path": "backend/core/tts.py",
       "url": "../backend/core/tts.py",
-      "sha256": "d013a159cc0547858b62270720413a0c5b4d34b0358234fe0f9d29d548a40c55"
+      "sha256": "8e9eb205a181a78f3290b7b9cbcf44538f0297d19f61d0d6ca3d3bf84ce0ccb2"
     },
     {
       "path": "backend/core/webart.py",
@@ -88,12 +140,12 @@
     {
       "path": "backend/static/app.css",
       "url": "../backend/static/app.css",
-      "sha256": "93b26a1bb6e4ee332d6eb3c48d5ff66a8aec6ab0758fe41e73dda1f549c72495"
+      "sha256": "cdcd2ffd75be8fa89f761c01efbe366508fc38d6d37dbb1adc9771162056be39"
     },
     {
       "path": "backend/static/app.js",
       "url": "../backend/static/app.js",
-      "sha256": "96152bfee95c1e90f9b41359999618c31c8101d9ca918a412501a68510e0f0d6"
+      "sha256": "ef0ea0b97c3ecb8806b1aa46e5d55f1f97cf8cbd7bec239badd6e9ecb48eced9"
     },
     {
       "path": "backend/static/icon.png",
@@ -118,17 +170,17 @@
     {
       "path": "app/main.js",
       "url": "../app/main.js",
-      "sha256": "e5c20a1b627c03d9e1c91e00ffe811fd3472e710f3fc17c72de1f5023535ceaa"
+      "sha256": "34a25725d16377512f76baba5951c654e681af105423b269380dd3bf71c8eaf1"
     },
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "aae22b80876665e66e879ac915e180c8c945e0548452503ee385a71a4ed31582"
+      "sha256": "d6e9404fb36a5471bb85d29987edd8b1fc5c0f9ca25521882a461db4850f7401"
     },
     {
       "path": "app/preload.js",
       "url": "../app/preload.js",
-      "sha256": "4f6d15ca466f96c2e0c06d0426a13fd2487e8ae0dd0eb537b6867564a2c941ad"
+      "sha256": "3fdbb993c92f4d2ea0f6808236c4e0226d92dc3eec611a87b7c32b3fc7847454"
     },
     {
       "path": "app/splash.html",
