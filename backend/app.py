@@ -25,7 +25,7 @@ from PIL import Image
 
 from core import capcut, panels, promo, render, script_ai, tts, webart
 
-VERSION = "2.8.2"
+VERSION = "2.8.3"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")

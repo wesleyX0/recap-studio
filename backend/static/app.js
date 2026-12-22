@@ -372,8 +372,7 @@ function renderToolbar() {
     <button class="tool" data-step="cut"><span class="n">2</span>Cortar cenas</button><span class="tsep"></span>
     <button class="tool" data-step="script"><span class="n">3</span>Roteiro com IA</button><span class="tsep"></span>
     <button class="tool" data-step="voice"><span class="n">4</span>Narração</button><span class="tsep"></span>
-    <button class="tool" data-step="fx"><span class="n">5</span>Efeitos</button><span class="tsep"></span>
-    <button class="tool yt" data-step="yt"><span class="n">${icon('yt', 'sm')}</span>Thumbnail e título</button>
+    <button class="tool" data-step="fx"><span class="n">5</span>Efeitos</button>
     <div class="grow"></div>
     <span class="readpill hidden" id="readPill"></span>
     <span class="muted" id="totalDur" style="font-size:12px;display:flex;gap:6px;align-items:center"></span>`;

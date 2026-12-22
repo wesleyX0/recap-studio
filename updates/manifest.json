@@ -1,7 +1,7 @@
 {
-  "version": "2.8.2",
+  "version": "2.8.3",
   "notes": [
-    "Thumbnail com quadros do capítulo: a IA agora olha as imagens e descarta quadro só de texto, balão e tela de sistema"
+    "Remove a etapa de thumbnail, título e descrição"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -11,7 +11,7 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "fc777c4618ae9be99b1db64000473b2648fd7ac8f9d9558d178426c9bc4d39b2"
+      "sha256": "00cdc303fa99713eb3c4a26e743f6828e2601ff6ebe150e1ac8f86de880812d3"
     },
     {
       "path": "backend/core/__init__.py",
@@ -86,7 +86,7 @@
     {
       "path": "backend/static/app.js",
       "url": "../backend/static/app.js",
-      "sha256": "4120a954623de57fe2d003df75c92c1b5ba5ed954a701eb9302acb6c4e204f2d"
+      "sha256": "7c1d41ed9662829eb1a1e6e65ef8d70502bf880d28a36acfc6ab5e807285d2a1"
     },
     {
       "path": "backend/static/icon.png",
@@ -116,7 +116,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "a9096497ba92509159ea90126c6d6a78ddd1f60d72135536bdf08544d46bfcc1"
+      "sha256": "477497d17fffeb25d8d58d95f0a333414679aa03c706b9e63ae09cff352e492a"
     },
     {
       "path": "app/preload.js",
