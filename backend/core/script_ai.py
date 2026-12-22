@@ -28,11 +28,21 @@ class Cancelled(Exception):
     """O usuário pediu pra parar."""
 
 
-def _post(url: str, body: dict, timeout: int = 180, stop=None, ollama_stream: bool = False) -> dict:
+def _get_json(url: str, headers: dict | None = None, who: str = "IA", timeout: int = 30) -> dict:
+    req = urllib.request.Request(url, headers={"User-Agent": "RecapStudio", **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"{who} respondeu {e.code}: {e.read().decode(errors='replace')[:300]}") from None
+
+
+def _post(url: str, body: dict, timeout: int = 240, stop=None, ollama_stream: bool = False,
+          headers: dict | None = None, who: str | None = None) -> dict:
     """POST em JSON numa thread separada, pra dar pra cancelar no meio.
     Com ollama_stream, lê a resposta aos pedaços e fecha a conexão ao cancelar (o Ollama para de gerar)."""
     req = urllib.request.Request(url, data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json", "User-Agent": "RecapStudio", **(headers or {})})
     box: dict = {}
 
     def run():
@@ -58,8 +68,8 @@ def _post(url: str, body: dict, timeout: int = 180, stop=None, ollama_stream: bo
                 box["data"] = last
         except urllib.error.HTTPError as e:
             msg = e.read().decode(errors="replace")
-            who = "Ollama" if ollama_stream else "Gemini"
-            box["err"] = RuntimeError(f"{who} respondeu {e.code}: {msg[:500]}")
+            name = who or ("Ollama" if ollama_stream else "Gemini")
+            box["err"] = RuntimeError(f"{name} respondeu {e.code}: {msg[:500]}")
         except Exception as e:  # noqa: BLE001
             box["err"] = e
 
@@ -210,6 +220,17 @@ and "action" (ONE short English sentence of what happens). Do not invent anythin
 }
 
 
+def ask(provider: str, cfg: dict, parts: list[dict], lang: str = "pt", stop=None, temperature: float = 0.7,
+        images: bool = False, schema: dict | None = None) -> dict:
+    """Manda o pedido pra IA escolhida (Gemini, Ollama ou uma das pagas) e devolve o JSON."""
+    if provider == "ollama":
+        return _ollama(cfg, parts, lang, stop, schema=schema, temperature=temperature) if schema else _ollama(cfg, parts, lang, stop, temperature=temperature)
+    if provider in ("gemini", "", None):
+        return _gemini(cfg, parts, stop, temperature=temperature, images=images)
+    from . import providers  # noqa: PLC0415
+    return providers.chat(provider, cfg, parts, stop, temperature)
+
+
 def salvage_json(txt: str) -> dict | None:
     """Recupera o que der de um JSON cortado ou com erro (resposta longa que parou no meio)."""
     t = txt.strip()
@@ -286,10 +307,8 @@ def read_scenes(provider: str, cfg: dict, scenes: list[tuple[int, Image.Image]],
         parts.append({"text": f"CENA {num}"})
         parts.append(_img_part(img, 640 if provider == "ollama" else 768))
     parts.append({"text": 'JSON: {"scenes": [{"scene": N, "dialogue": "...", "action": "..."}]}'})
-    if provider == "ollama":
-        out = _ollama(cfg, parts, L, stop, schema=READ_SCHEMA, temperature=0.2)
-    else:
-        out = _gemini(cfg, parts, stop, temperature=0.2, images=True)
+    out = ask(provider, cfg, parts, L, stop, temperature=0.2, images=True,
+              schema=READ_SCHEMA if provider == "ollama" else None)
     nums = [n for n, _ in scenes]
     got = []
     for it in _items(out, "scenes"):
@@ -411,7 +430,7 @@ def write_script(provider: str, cfg: dict, scenes: list, lang: str,
             parts.append({"text": f"CENA {num}"})
             parts.append(_img_part(img, 640 if provider == "ollama" else 768))
     parts.append({"text": FINAL[L]})
-    out = _ollama(cfg, parts, L, stop) if provider == "ollama" else _gemini(cfg, parts, stop, images=readings is None)
+    out = ask(provider, cfg, parts, L, stop, temperature=0.8, images=readings is None)
     lines: dict[int, str] = {}
     raw = _items(out, "lines")
     nums = [n for n, _ in scenes]
@@ -446,7 +465,7 @@ def translate(provider: str, cfg: dict, items: dict[int, str], lang: str, stop=N
               'Return JSON only: {"lines": [{"scene": n, "text": "..."}]}\n'
               + json.dumps([{"scene": n, "text": t} for n, t in items.items()], ensure_ascii=False))
     try:
-        out = _ollama(cfg, [{"text": prompt}], lang, stop) if provider == "ollama" else _gemini(cfg, [{"text": prompt}], stop)
+        out = ask(provider, cfg, [{"text": prompt}], lang, stop, temperature=0.3)
         res = {}
         for l in out.get("lines", []):
             try:

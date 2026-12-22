@@ -1,7 +1,9 @@
 {
-  "version": "2.8.3",
+  "version": "2.9.0",
   "notes": [
-    "Remove a etapa de thumbnail, título e descrição"
+    "Nova aba de IAs nas Configurações: conecte ChatGPT, Claude, DeepSeek, Groq ou OpenRouter pela chave da API",
+    "Escolha uma IA pra ler os quadros e outra pra escrever o roteiro (ex.: Gemini grátis lê, DeepSeek escreve)",
+    "IAs no seu PC: baixe, use ou apague modelos do Ollama com um clique"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -11,7 +13,7 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "00cdc303fa99713eb3c4a26e743f6828e2601ff6ebe150e1ac8f86de880812d3"
+      "sha256": "403db8e076cdbe7c067906b6c4d5b7a7753ca5c5bc1d3558c3f5d864ea426103"
     },
     {
       "path": "backend/core/__init__.py",
@@ -56,7 +58,12 @@
     {
       "path": "backend/core/promo.py",
       "url": "../backend/core/promo.py",
-      "sha256": "623f520710079042b27f266107bb14b14edc0c531ed03d9129e9d5dcb1aefb98"
+      "sha256": "c885907e6e22148935315622a1f74838aab3f97630dd54211589175192e3d9b0"
+    },
+    {
+      "path": "backend/core/providers.py",
+      "url": "../backend/core/providers.py",
+      "sha256": "0a4f7a59ab513fa003bb032f572c5577128926b17cfd0a079c453183ee44e2d8"
     },
     {
       "path": "backend/core/render.py",
@@ -66,7 +73,7 @@
     {
       "path": "backend/core/script_ai.py",
       "url": "../backend/core/script_ai.py",
-      "sha256": "2e7653b65b6e8a9b0af772e52b16de6d4b0469cc2eb9afcfa01199573c26b01d"
+      "sha256": "56cbd82da99e1803030c453df6c3e201ab105fdf791a27b1757446e3f58374af"
     },
     {
       "path": "backend/core/tts.py",
@@ -81,12 +88,12 @@
     {
       "path": "backend/static/app.css",
       "url": "../backend/static/app.css",
-      "sha256": "5c3d7d0345be9a55ba9420755c065f60fee3d9bb6a3b0555cba71e3f366d62d2"
+      "sha256": "93b26a1bb6e4ee332d6eb3c48d5ff66a8aec6ab0758fe41e73dda1f549c72495"
     },
     {
       "path": "backend/static/app.js",
       "url": "../backend/static/app.js",
-      "sha256": "7c1d41ed9662829eb1a1e6e65ef8d70502bf880d28a36acfc6ab5e807285d2a1"
+      "sha256": "96152bfee95c1e90f9b41359999618c31c8101d9ca918a412501a68510e0f0d6"
     },
     {
       "path": "backend/static/icon.png",
@@ -116,7 +123,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "477497d17fffeb25d8d58d95f0a333414679aa03c706b9e63ae09cff352e492a"
+      "sha256": "aae22b80876665e66e879ac915e180c8c945e0548452503ee385a71a4ed31582"
     },
     {
       "path": "app/preload.js",

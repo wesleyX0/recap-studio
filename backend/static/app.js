@@ -202,7 +202,7 @@ async function showHome() {
   const root = $('.home', app);
   let list = [];
   try { list = await api('/api/projects'); } catch (e) { toast(e.message, 'bad'); }
-  const needKey = S.settings && S.settings.provider === 'gemini' && !S.settings.has_key;
+  const needKey = S.settings && !S.settings.has_key;
   const banner = needKey ? `<div class="banner"><div class="ic">${icon('sparkles', 'lg')}</div><div class="grow"><b>Escolha a IA que escreve os roteiros</b><span>Use o Ollama, que já está no seu PC (sem chave, offline), ou o Gemini do Google (grátis, precisa de chave).</span></div><button class="btn" id="bKey">${icon('key')} Usar Gemini</button><button class="btn primary" id="bOll">${icon('cpu')} Usar Ollama</button></div>` : '';
   if (!list.length) {
     root.innerHTML = `${banner}<div class="empty-home">
@@ -791,7 +791,7 @@ async function scriptDialog(ids) {
         <p class="hint" style="margin:0 0 10px">O que a IA já sabe: personagens, relações e história até aqui. Ela atualiza sozinha a cada capítulo, e você pode corrigir.</p>
         <textarea class="textarea" id="sMem" rows="14" placeholder="Vazia. Ela é preenchida depois do primeiro roteiro.">${esc(P.memory)}</textarea>
       </div></div>`,
-    foot: `<div class="note">${icon(st.provider === 'ollama' ? 'cpu' : 'sparkles', 'sm')}${st.provider === 'ollama' ? `Ollama no seu PC · ${esc(st.ollama_model)}` : st.has_key ? `Gemini grátis · ${esc(st.gemini_model === 'auto' ? 'automático' : st.gemini_model)}` : '<span style="color:var(--bad)">Falta conectar a chave do Gemini</span>'}</div>
+    foot: `<div class="note">${icon(st.provider === 'ollama' ? 'cpu' : 'sparkles', 'sm')}${st.has_key ? esc(aiLabel(st)) : '<span style="color:var(--bad)">Falta conectar a chave da IA</span>'}</div>
       <div class="grow"></div><button class="btn" data-close>Cancelar</button><button class="btn primary" id="sGo">${icon('sparkles')} Gerar roteiro</button>`,
   });
   m.el.style.height = 'min(640px, 100%)';
@@ -799,6 +799,7 @@ async function scriptDialog(ids) {
   $$('#sScope button', m.el).forEach(b => b.onclick = () => { scope = b.dataset.v; $$('#sScope button', m.el).forEach(x => x.classList.toggle('on', x === b)); });
   $$('#sStyle .chip', m.el).forEach(b => b.onclick = () => { style = b.dataset.v; $$('#sStyle .chip', m.el).forEach(x => x.classList.toggle('on', x === b)); });
   $('#sGo', m.el).onclick = async () => {
+    if (st.provider !== 'gemini' && !st.has_key) { m.close(); openSettings(); return; }
     if (st.provider === 'gemini' && !st.has_key) {
       m.close();
       const useOll = await confirmBox('Falta conectar a IA', 'Você ainda não colocou a chave do Gemini. Quer usar o Ollama, que já está no seu PC (sem chave)?', 'Usar Ollama');
@@ -1213,6 +1214,21 @@ async function setupOllama(after) {
 }
 
 /* ============================================================ configurações */
+const AI_LIST = [
+  { id: 'gemini', name: 'Google Gemini', tag: 'Grátis · online', vision: true },
+  { id: 'ollama', name: 'IA no seu PC', tag: 'Ollama · grátis · offline', vision: true },
+  { id: 'openai', name: 'ChatGPT', tag: 'OpenAI · pago', vision: true, paid: true, key_url: 'https://platform.openai.com/api-keys', hint: 'A chave começa com sk-' },
+  { id: 'anthropic', name: 'Claude', tag: 'Anthropic · pago', vision: true, paid: true, key_url: 'https://console.anthropic.com/settings/keys', hint: 'A chave começa com sk-ant-' },
+  { id: 'deepseek', name: 'DeepSeek', tag: 'Pago · bem barato · só texto', vision: false, paid: true, key_url: 'https://platform.deepseek.com/api_keys', hint: 'A chave começa com sk-' },
+  { id: 'groq', name: 'Groq', tag: 'Tem plano grátis · rápido', vision: true, paid: true, key_url: 'https://console.groq.com/keys', hint: 'A chave começa com gsk_' },
+  { id: 'openrouter', name: 'OpenRouter', tag: 'Uma chave pra várias IAs', vision: true, paid: true, key_url: 'https://openrouter.ai/keys', hint: 'A chave começa com sk-or-' },
+];
+const aiConnected = (s, id) => id === 'ollama' || !!(s[id + '_key'] || '').trim();
+const aiLabel = st => {
+  const p = AI_LIST.find(x => x.id === st.provider) || AI_LIST[0];
+  const model = st.provider === 'ollama' ? st.ollama_model : (st[st.provider + '_model'] || 'auto');
+  return `${p.name} · ${model === 'auto' ? 'automático' : model}`;
+};
 async function openSettings(focusKey) {
   const s = await api('/api/settings');
   let provider = s.provider;
@@ -1221,22 +1237,30 @@ async function openSettings(focusKey) {
     body: `<div class="mbody">
       <div class="section-t">Aparência</div>
       <div class="themes" id="themes">${THEMES.map(([id, name, bg, ac]) => `<div class="theme ${document.documentElement.dataset.theme === id ? 'on' : ''}" data-t="${id}"><div class="sw" style="background:${id.startsWith('dark') ? '#0D0F14' : '#F5F6F8'}"><i style="background:${id.startsWith('dark') ? '#fff' : '#1B2130'}"></i><em style="background:${ac}"></em><b style="background:${ac}"></b></div><span>${name}</span></div>`).join('')}</div>
-      <div class="section-t" style="margin-top:22px">IA do roteiro</div>
-      <div class="provider" id="prov">
-        <div class="prov" data-v="gemini"><b>Google Gemini</b><span>Grátis · online · recomendado</span></div>
-        <div class="prov" data-v="ollama"><b>Ollama</b><span>Offline no seu PC · mais lento</span></div></div>
-      <div id="pGem">
+      <div class="section-t" style="margin-top:22px">IA que escreve o roteiro</div>
+      <div class="provider p3" id="prov">${AI_LIST.map(p => `<div class="prov" data-v="${p.id}"><b>${esc(p.name)}</b><span>${esc(p.tag)}</span><i class="dot ${aiConnected(s, p.id) ? 'ok' : ''}"></i></div>`).join('')}</div>
+      <div class="field"><label>IA que lê os quadros <span class="faint" style="font-weight:500">(precisa enxergar imagem)</span></label>
+        <select class="select" id="rdSel"><option value="">A mesma do roteiro</option>${AI_LIST.filter(p => p.vision).map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>
+        <div class="hint" id="rdHint">Dica: use o Gemini grátis pra ler e uma IA paga (ou a mesma) pra escrever.</div></div>
+      <div id="pGem" class="aipanel">
         <div class="field"><label>Chave da API do Gemini</label><div class="keybox"><input class="input" id="kKey" type="password" value="${esc(s.gemini_key)}" placeholder="Cole aqui a chave (começa com AIza...)"><button class="btn" id="kTest" style="flex:none">Testar</button></div>
           <div class="testmsg" id="kMsg"></div>
           <div class="hint">Não tem? <a href="#" id="kGet" class="link">Criar chave grátis no Google AI Studio</a> → entre com sua conta Google → "Create API key" → copie e cole aqui.</div></div>
-        <div class="field"><label>Modelo</label><input class="input" id="kModel" list="gm" value="${esc(s.gemini_model)}"><datalist id="gm"></datalist><div class="hint">Deixe "auto" pro app escolher sozinho o melhor Flash disponível. Clique em Testar pra ver os modelos.</div></div>
+        <div class="field"><label>Modelo</label><input class="input" id="kModel" list="gm" value="${esc(s.gemini_model)}"><datalist id="gm"></datalist><div class="hint">Deixe "auto" pro app escolher sozinho o melhor Flash disponível.</div></div>
       </div>
-      <div id="pOll" class="hidden">
-        <div class="row2"><div class="field"><label>Endereço</label><input class="input" id="oUrl" value="${esc(s.ollama_url)}"></div>
-        <div class="field"><label>Modelo com visão</label><input class="input" id="oModel" list="om" value="${esc(s.ollama_model)}"><datalist id="om"></datalist></div></div>
+      <div id="pPaid" class="aipanel hidden">
+        <div class="field"><label id="pdLbl">Chave da API</label><div class="keybox"><input class="input" id="pdKey" type="password" placeholder=""><button class="btn" id="pdTest" style="flex:none">Testar</button></div>
+          <div class="testmsg" id="pdMsg"></div>
+          <div class="hint"><a href="#" id="pdGet" class="link">Criar chave no site</a> · <span id="pdHint"></span> · Essa IA é paga por uso: o site cobra direto de você.</div></div>
+        <div class="field"><label>Modelo</label><input class="input" id="pdModel" list="pdm" value="auto"><datalist id="pdm"></datalist><div class="hint">Deixe "auto" pro app escolher um modelo bom e barato. Clique em Testar pra ver a lista.</div></div>
+      </div>
+      <div id="pOll" class="aipanel hidden">
+        <div class="row2"><div class="field"><label>Endereço do Ollama</label><input class="input" id="oUrl" value="${esc(s.ollama_url)}"></div>
+        <div class="field"><label>Modelo em uso</label><input class="input" id="oModel" list="om" value="${esc(s.ollama_model)}"><datalist id="om"></datalist></div></div>
         <div class="testmsg" id="oMsg"></div>
-        <div class="hint">Precisa de um modelo que enxerga imagens. O recomendado pro seu PC é o <b>gemma3:4b</b> (3,3 GB). Com 8 GB de RAM ele é mais lento que o Gemini, mas funciona sem internet e sem chave.</div>
-        <div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" id="oTest">Testar conexão</button><button class="btn sm primary" id="oPull">${icon('export', 'sm')} Baixar gemma3:4b</button></div>
+        <div class="section-t" style="margin-top:6px;display:flex;align-items:center">IAs no seu PC<span class="grow"></span><button class="btn ghost sm" id="oTest">${icon('refresh', 'sm')} Atualizar</button></div>
+        <div class="hint" style="margin-bottom:8px">Rodam sem internet e sem pagar nada. Precisa do app <a href="#" id="oGet" class="link">Ollama</a> instalado e aberto. Se o PC tem 8 GB de RAM, use os marcados em verde.</div>
+        <div id="oCat" class="lmlist"><div class="hint">Carregando...</div></div>
       </div>
       <div class="section-t" style="margin-top:22px">CapCut</div>
       <div class="field"><label>Pasta de projetos do CapCut</label><div class="keybox"><input class="input" id="sCap" value="${esc(s.capcut_dir || '')}" placeholder="Automático"><button class="btn" id="sCapOpen" style="flex:none">${icon('folder')} Abrir</button></div>
@@ -1263,24 +1287,80 @@ async function openSettings(focusKey) {
   api('/api/capcut/status').then(c => { $('#sCap', el).placeholder = c.dir; if (!c.found) $('#sCapMsg', el).innerHTML = `<b style="color:var(--warn,#d97706)">Não achei essa pasta.</b> Abra o CapCut uma vez ou cole aqui o local dos rascunhos.`; }).catch(() => { });
   $('#sCapOpen', el).onclick = async () => { const c = await api('/api/capcut/status'); D && D.openPath($('#sCap', el).value.trim() || c.dir); };
   $$('.theme', el).forEach(t => t.onclick = () => { applyTheme(t.dataset.t); $$('.theme', el).forEach(x => x.classList.toggle('on', x === t)); });
-  const setProv = v => { provider = v; $$('.prov', el).forEach(p => p.classList.toggle('on', p.dataset.v === v)); $('#pGem', el).classList.toggle('hidden', v !== 'gemini'); $('#pOll', el).classList.toggle('hidden', v !== 'ollama'); };
+  const keys = {}; AI_LIST.forEach(p => { if (p.paid) keys[p.id] = { key: s[p.id + '_key'] || '', model: s[p.id + '_model'] || 'auto' }; });
+  let shown = provider;
+  const storePaid = () => { if (keys[shown]) { keys[shown].key = $('#pdKey', el).value.trim(); keys[shown].model = $('#pdModel', el).value.trim() || 'auto'; } };
+  const setProv = v => {
+    storePaid();
+    provider = v; shown = v;
+    const info = AI_LIST.find(p => p.id === v);
+    $$('.prov', el).forEach(p => p.classList.toggle('on', p.dataset.v === v));
+    $('#pGem', el).classList.toggle('hidden', v !== 'gemini'); $('#pOll', el).classList.toggle('hidden', v !== 'ollama'); $('#pPaid', el).classList.toggle('hidden', !info.paid);
+    if (info.paid) {
+      $('#pdLbl', el).textContent = 'Chave da API · ' + info.name; $('#pdHint', el).textContent = info.hint || '';
+      $('#pdKey', el).value = keys[v].key; $('#pdModel', el).value = keys[v].model; $('#pdMsg', el).className = 'testmsg'; $('#pdMsg', el).innerHTML = ''; $('#pdm', el).innerHTML = '';
+    }
+    if (v === 'ollama') loadCatalog();
+    const rd = $('#rdSel', el).value;
+    $('#rdHint', el).innerHTML = !info.vision && !rd ? `<b style="color:var(--warn,#d97706)">A ${esc(info.name)} não enxerga imagens.</b> Escolha acima qual IA vai ler os quadros (o Gemini grátis é o mais indicado).` : 'Dica: use o Gemini grátis pra ler e uma IA paga (ou a mesma) pra escrever.';
+  };
+  $('#rdSel', el).value = s.reader || '';
+  $('#rdSel', el).onchange = () => setProv(provider);
   setProv(provider);
   $$('.prov', el).forEach(p => p.onclick = () => setProv(p.dataset.v));
-  $('#kGet', el).onclick = e => { e.preventDefault(); const u = 'https://aistudio.google.com/apikey'; D ? D.openExternal(u) : window.open(u); };
+  const openUrl = u => D ? D.openExternal(u) : window.open(u);
+  $('#kGet', el).onclick = e => { e.preventDefault(); openUrl('https://aistudio.google.com/apikey'); };
+  $('#pdGet', el).onclick = e => { e.preventDefault(); openUrl(AI_LIST.find(p => p.id === shown).key_url); };
+  $('#oGet', el).onclick = e => { e.preventDefault(); openUrl('https://ollama.com/download'); };
   $('#sOpen', el).onclick = () => D && D.openPath(s.data_dir);
-  const test = async (which) => {
-    const msg = $(which === 'gemini' ? '#kMsg' : '#oMsg', el);
-    msg.className = 'testmsg'; msg.innerHTML = '<div class="spin"></div> Testando...';
-    const r = await post('/api/settings/test', { provider: which, gemini_key: $('#kKey', el).value.trim(), ollama_url: $('#oUrl', el).value.trim() });
-    msg.className = 'testmsg ' + (r.ok ? 'ok' : 'bad'); msg.innerHTML = `${icon(r.ok ? 'check' : 'alert', 'sm')} ${esc(r.message)}`;
-    if (r.models) $(which === 'gemini' ? '#gm' : '#om', el).innerHTML = r.models.map(x => `<option value="${esc(x)}">`).join('');
+  const showMsg = (sel, r) => { const msg = $(sel, el); msg.className = 'testmsg ' + (r.ok ? 'ok' : 'bad'); msg.innerHTML = `${icon(r.ok ? 'check' : 'alert', 'sm')} ${esc(r.message)}`; };
+  const testing = sel => { const msg = $(sel, el); msg.className = 'testmsg'; msg.innerHTML = '<div class="spin"></div> Testando...'; };
+  $('#kTest', el).onclick = async () => {
+    testing('#kMsg');
+    const r = await post('/api/settings/test', { provider: 'gemini', gemini_key: $('#kKey', el).value.trim() });
+    showMsg('#kMsg', r); if (r.models) $('#gm', el).innerHTML = r.models.map(x => `<option value="${esc(x)}">`).join('');
   };
-  $('#kTest', el).onclick = () => test('gemini');
-  $('#oTest', el).onclick = () => test('ollama');
-  $('#oPull', el).onclick = async () => { m.close(); await setupOllama(); };
+  $('#pdTest', el).onclick = async () => {
+    storePaid(); testing('#pdMsg');
+    const r = await post('/api/settings/test', { provider: shown, [shown + '_key']: keys[shown].key });
+    showMsg('#pdMsg', r); if (r.models) $('#pdm', el).innerHTML = r.models.map(x => `<option value="${esc(x)}">`).join('');
+  };
+  const loadCatalog = async () => {
+    const box = $('#oCat', el);
+    let c;
+    try { c = await api('/api/ollama/catalog'); } catch (e) { box.innerHTML = `<div class="hint">${esc(e.message)}</div>`; return; }
+    if (!c.running) { box.innerHTML = `<div class="testmsg bad">${icon('alert', 'sm')} O Ollama não está aberto. Abra o app do Ollama no seu PC e clique em Atualizar.</div>`; return; }
+    $('#om', el).innerHTML = c.models.filter(m => m.installed).map(m => `<option value="${esc(m.id)}">`).join('') + c.others.map(m => `<option value="${esc(m)}">`).join('');
+    box.innerHTML = c.models.map(m => `<div class="lm ${m.installed ? 'have' : ''}">
+        <div class="grow"><b>${esc(m.name)}</b> <span class="pill">${m.gb.toString().replace('.', ',')} GB</span> <span class="pill ${m.ram <= 8 ? 'okp' : ''}">${m.ram} GB de RAM</span>${m.vision ? ' <span class="pill">lê imagens</span>' : ''}
+          <div class="hint">${esc(m.note)}</div></div>
+        ${m.installed
+          ? `<button class="btn sm ${$('#oModel', el).value === m.id ? 'primary' : ''}" data-use="${esc(m.id)}">${$('#oModel', el).value === m.id ? icon('check', 'sm') + ' Em uso' : 'Usar'}</button><button class="btn ghost icon sm" title="Apagar do PC" data-del="${esc(m.id)}">${icon('trash', 'sm')}</button>`
+          : `<button class="btn sm" data-pull="${esc(m.id)}">${icon('export', 'sm')} Baixar</button>`}
+      </div>`).join('') + (c.others.length ? `<div class="hint" style="margin-top:6px">Outros modelos no seu PC: ${c.others.map(esc).join(', ')}</div>` : '');
+    $$('[data-use]', box).forEach(b => b.onclick = () => { $('#oModel', el).value = b.dataset.use; loadCatalog(); });
+    $$('[data-del]', box).forEach(b => b.onclick = async () => {
+      if (!(await confirmBox('Apagar do PC?', `O modelo ${b.dataset.del} será apagado do Ollama e libera espaço no disco. Dá pra baixar de novo depois.`, 'Apagar', true))) return;
+      try { await post('/api/ollama/delete', { model: b.dataset.del }); toast('Modelo apagado.', 'ok'); } catch (e) { toast(e.message, 'bad'); }
+      loadCatalog();
+    });
+    $$('[data-pull]', box).forEach(b => b.onclick = async () => {
+      const id = b.dataset.pull;
+      b.disabled = true; b.innerHTML = '<span class="spin"></span> Baixando...';
+      const r = await runJob('/api/ollama/pull', { model: id, use: false }, { label: `Baixando ${id}...` });
+      if (r) { toast(`${id} instalado no seu PC.`, 'ok'); if (!$('#oModel', el).value) $('#oModel', el).value = id; }
+      loadCatalog();
+    });
+  };
+  $('#oTest', el).onclick = loadCatalog;
   $('#sSave', el).onclick = async () => {
-    S.settings = await post('/api/settings', { provider, gemini_key: $('#kKey', el).value.trim(), gemini_model: $('#kModel', el).value.trim() || 'auto',
-      ollama_url: $('#oUrl', el).value.trim(), ollama_model: $('#oModel', el).value.trim(), capcut_dir: $('#sCap', el).value.trim() });
+    storePaid();
+    const body = { provider, reader: $('#rdSel', el).value, gemini_key: $('#kKey', el).value.trim(), gemini_model: $('#kModel', el).value.trim() || 'auto',
+      ollama_url: $('#oUrl', el).value.trim(), ollama_model: $('#oModel', el).value.trim(), capcut_dir: $('#sCap', el).value.trim() };
+    Object.entries(keys).forEach(([id, v]) => { body[id + '_key'] = v.key; body[id + '_model'] = v.model; });
+    const info = AI_LIST.find(p => p.id === provider);
+    if (info.paid && !keys[provider].key) { toast(`Cole a chave da ${info.name} ou escolha outra IA.`, 'bad'); return; }
+    S.settings = await post('/api/settings', body);
     m.close(); toast('Configurações salvas.', 'ok');
     if (S.view === 'home') showHome();
   };

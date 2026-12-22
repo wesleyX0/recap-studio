@@ -537,3 +537,14 @@ td.c-img img { width: 76px; height: 96px; }
 .yt-wr span { position: absolute; left: 4px; bottom: 4px; font-size: 10px; font-weight: 650; padding: 1px 6px; border-radius: 99px; background: #000b; color: #fff; }
 .yt-wr:hover { border-color: var(--accent); }
 .yt-wr.busy { opacity: .5; pointer-events: none; }
+
+.provider.p3 { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.prov { position: relative; }
+.prov .dot { position: absolute; top: 10px; right: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--line-3); }
+.prov .dot.ok { background: var(--ok); }
+.aipanel { padding: 14px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface-2); margin-bottom: 14px; }
+.lmlist { display: flex; flex-direction: column; gap: 8px; }
+.lm { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface); }
+.lm.have { border-color: var(--ok); }
+.lm .pill { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 99px; background: var(--soft); color: var(--text-2); margin-left: 4px; }
+.lm .pill.okp { background: var(--ok-50); color: var(--ok); }

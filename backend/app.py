@@ -23,9 +23,9 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-from core import capcut, panels, promo, render, script_ai, tts, webart
+from core import capcut, panels, promo, providers, render, script_ai, tts, webart
 
-VERSION = "2.8.3"
+VERSION = "2.9.0"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
@@ -44,7 +44,10 @@ _strip_cache: dict[str, Image.Image] = {}
 IMG_EXT = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".avif")
 
 DEFAULT_SETTINGS = {
-    "provider": "gemini", "gemini_key": "", "gemini_model": "auto",
+    "provider": "gemini", "reader": "", "gemini_key": "", "gemini_model": "auto",
+    "openai_key": "", "openai_model": "auto", "anthropic_key": "", "anthropic_model": "auto",
+    "deepseek_key": "", "deepseek_model": "auto", "groq_key": "", "groq_model": "auto",
+    "openrouter_key": "", "openrouter_model": "auto",
     "ollama_url": "http://localhost:11434", "ollama_model": "gemma3:4b",
     "encoder": "amd", "batch": 12, "capcut_dir": "",
 }
@@ -217,7 +220,8 @@ def health():
 @app.get("/api/settings")
 def get_settings():
     s = load_settings()
-    s["has_key"] = bool(s.get("gemini_key"))
+    s["has_key"] = has_ai(s, s.get("provider", "gemini"))
+    s["reader_eff"] = reader_of(s)
     s["data_dir"] = str(DATA)
     return s
 
@@ -230,10 +234,30 @@ def set_settings(body: dict):
     return get_settings()
 
 
+@app.get("/api/ai/providers")
+def ai_providers():
+    return {"providers": [{"id": k, **{x: v[x] for x in ("name", "vision", "key_url", "hint")}} for k, v in providers.PROVIDERS.items()]}
+
+
 @app.post("/api/settings/test")
 def test_ai(body: dict):
     s = load_settings()
     s.update({k: v for k, v in body.items() if k in DEFAULT_SETTINGS})
+    pid = body.get("provider") or s["provider"]
+    if pid in providers.PROVIDERS:
+        key = (s.get(f"{pid}_key") or "").strip()
+        if not key:
+            return {"ok": False, "message": "Cole a chave primeiro."}
+        try:
+            ms = providers.list_models(pid, key)
+            best = providers.pick_model(pid, ms)
+            return {"ok": True, "models": ms, "message": f"Chave funcionando · modelo automático: {best}"}
+        except Exception as e:  # noqa: BLE001
+            msg = str(e)
+            if any(x in msg for x in (" 401", " 403", "invalid", "Invalid")):
+                msg = "Chave inválida. Confira se copiou ela inteira."
+            return {"ok": False, "message": msg[:300]}
+    s["provider"] = pid
     try:
         if s["provider"] == "ollama":
             ms = script_ai.ollama_models(s["ollama_url"])
@@ -263,9 +287,45 @@ def ollama_status():
     return {"running": True, "models": ms, "vision": vision, "gpu": script_ai.ollama_on_gpu(s["ollama_url"])}
 
 
+LOCAL_MODELS = [
+    {"id": "gemma3:4b", "name": "Gemma 3 4B", "gb": 3.3, "ram": 8, "vision": True, "note": "Recomendado pra PC com 8 GB de RAM. Lê os quadros e escreve."},
+    {"id": "qwen3-vl:4b", "name": "Qwen3-VL 4B", "gb": 3.3, "ram": 8, "vision": True, "note": "Ótimo pra ler texto dos balões. Leve."},
+    {"id": "qwen2.5vl:3b", "name": "Qwen2.5-VL 3B", "gb": 3.2, "ram": 8, "vision": True, "note": "O mais leve com visão. Mais rápido, um pouco mais simples."},
+    {"id": "qwen3-vl:8b", "name": "Qwen3-VL 8B", "gb": 6.1, "ram": 16, "vision": True, "note": "Melhor qualidade, precisa de 16 GB de RAM."},
+    {"id": "gemma3:12b", "name": "Gemma 3 12B", "gb": 8.1, "ram": 16, "vision": True, "note": "Roteiro bem melhor, precisa de 16 GB de RAM ou placa de vídeo boa."},
+]
+
+
+@app.get("/api/ollama/catalog")
+def ollama_catalog():
+    st = ollama_status()
+    have = set(st.get("models") or [])
+    def installed(mid):
+        return mid in have or (mid + ":latest") in have
+    return {"running": st["running"], "models": [{**m, "installed": installed(m["id"])} for m in LOCAL_MODELS],
+            "others": sorted(m for m in have if not any(m == x["id"] or m == x["id"] + ":latest" for x in LOCAL_MODELS))}
+
+
+@app.post("/api/ollama/delete")
+def ollama_delete(body: dict):
+    import urllib.request
+    model = (body.get("model") or "").strip()
+    if not model:
+        raise HTTPException(400)
+    s = load_settings()
+    req = urllib.request.Request(s["ollama_url"].rstrip("/") + "/api/delete", data=json.dumps({"model": model}).encode(),
+                                 headers={"Content-Type": "application/json"}, method="DELETE")
+    try:
+        urllib.request.urlopen(req, timeout=30).read()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, f"Não consegui apagar: {e}") from None
+    return {"ok": True}
+
+
 @app.post("/api/ollama/pull")
 def ollama_pull(body: dict):
     model = (body.get("model") or "gemma3:4b").strip()
+    use = body.get("use", True)
 
     def work(job):
         import urllib.request
@@ -289,9 +349,10 @@ def ollama_pull(body: dict):
                     job["message"] = f"Baixando {model} ({job['progress'] * gb:.1f} de {gb:.1f} GB)..."
                 elif ev.get("status"):
                     job["message"] = f"{model}: {ev['status']}"
-        cur = load_settings()
-        cur.update(provider="ollama", ollama_model=model)
-        SETTINGS.write_text(json.dumps(cur, indent=1), encoding="utf-8")
+        if use:
+            cur = load_settings()
+            cur.update(provider="ollama", ollama_model=model)
+            SETTINGS.write_text(json.dumps(cur, indent=1), encoding="utf-8")
         return {"model": model}
     return {"job": start_job(work)}
 
@@ -606,17 +667,34 @@ def delete_scenes(slug: str, body: dict):
 readers: dict[str, dict] = {}
 
 
+def has_ai(cfg: dict, pid: str) -> bool:
+    if pid == "ollama":
+        return True
+    return bool((cfg.get(f"{pid}_key") or "").strip())
+
+
+def reader_of(cfg: dict) -> str:
+    """IA que lê os quadros: a escolhida em "Ler os quadros", ou a do roteiro se ela enxerga imagens."""
+    r = cfg.get("reader") or ""
+    if r and has_ai(cfg, r):
+        return r
+    w = cfg.get("provider", "gemini")
+    if w in ("gemini", "ollama") or providers.PROVIDERS.get(w, {}).get("vision"):
+        return w
+    return "gemini" if has_ai(cfg, "gemini") else "ollama"
+
+
 def ai_ready(cfg: dict) -> bool:
-    return cfg.get("provider") == "ollama" or bool((cfg.get("gemini_key") or "").strip())
+    return has_ai(cfg, cfg.get("provider", "gemini")) and has_ai(cfg, reader_of(cfg))
 
 
 def read_batch_size(cfg: dict) -> int:
-    return 2 if cfg.get("provider") == "ollama" else 30
+    return 2 if reader_of(cfg) == "ollama" else (12 if reader_of(cfg) == "groq" else 30)
 
 
 def read_parallel(cfg: dict) -> int:
-    """O Gemini aguenta vários pedidos ao mesmo tempo; o Ollama no PC é um de cada vez."""
-    return 1 if cfg.get("provider") == "ollama" else 2
+    """As IAs online aguentam vários pedidos ao mesmo tempo; o Ollama no PC é um de cada vez."""
+    return 1 if reader_of(cfg) == "ollama" else 2
 
 
 def unread(p: dict, ids: set | None = None) -> list[tuple[int, dict]]:
@@ -640,7 +718,7 @@ def read_missing(slug: str, ids: set | None, stop, progress=None) -> None:
             if stop():
                 raise script_ai.Cancelled()
             try:
-                return chunk, script_ai.read_scenes(cfg.get("provider", "gemini"), cfg,
+                return chunk, script_ai.read_scenes(reader_of(cfg), cfg,
                                                     [(n, scene_img(slug, s)) for n, s in chunk], p["lang"], stop)
             except RuntimeError as e:
                 if "429" in str(e) and attempt < 3:   # limite por minuto do plano grátis

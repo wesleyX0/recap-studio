@@ -82,7 +82,7 @@ def generate(provider: str, cfg: dict, project: dict, lang: str, extra: str = ""
                            name=project.get("name", ""), series=f" · {project['series']}" if project.get("series") else "",
                            content=content)
     parts = [{"text": prompt}]
-    out = script_ai._ollama(cfg, parts, lang, stop) if provider == "ollama" else script_ai._gemini(cfg, parts, stop, temperature=0.9)
+    out = script_ai.ask(provider, cfg, parts, lang, stop, temperature=0.9)
     total = len(project["scenes"])
     texts = [t.upper() for t in _clean_list(out.get("thumb_texts"), 3)] or ["VOCÊ NÃO VAI ACREDITAR"]
     hl = _clean_list(out.get("highlight"), 3)
@@ -539,7 +539,7 @@ def pick_scenes_ai(provider: str, cfg: dict, items: list[tuple[str, Image.Image]
     for i, (_, im) in enumerate(items, 1):
         parts.append({"text": f"IMG {i}"})
         parts.append(script_ai._img_part(im, 384))
-    out = script_ai._ollama(cfg, parts, "en", stop) if provider == "ollama" else script_ai._gemini(cfg, parts, stop, temperature=0.2, images=True)
+    out = script_ai.ask(provider, cfg, parts, "en", stop, temperature=0.2, images=True)
     best = out.get("best") if isinstance(out, dict) else out
     res = []
     for x in best or []:
