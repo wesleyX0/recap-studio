@@ -91,8 +91,40 @@ def _trim_quiet(act: np.ndarray, s: int, e: int, quiet: float, keep: int = 12) -
     return max(s, a - keep), min(e, b + keep)
 
 
+def _art_rows(rgb: np.ndarray) -> np.ndarray:
+    """Quanto de "desenho" cada linha tem, de 0 a 1. Não conta o fundo da calha (cor da borda
+    da linha), o branco de dentro dos balões nem o preto do texto e do contorno dos balões.
+    Balão de fala e caixa de narração dão perto de zero; quadro desenhado dá alto."""
+    H, W = rgb.shape[:2]
+    out = np.empty(H, dtype=np.float32)
+    for s in range(0, H, 2048):
+        c = rgb[s:s + 2048, ::2].astype(np.int16)
+        edge = np.concatenate([c[:, :4], c[:, -4:]], axis=1)
+        bg = np.median(edge, axis=1)[:, None, :]
+        not_bg = np.abs(c - bg).max(axis=2) > 24
+        mx, mn = c.max(axis=2), c.min(axis=2)
+        white = (mn > 222) & (mx - mn < 26)
+        black = mx < 34
+        out[s:s + 2048] = (not_bg & ~white & ~black).mean(axis=1)
+    k = 31
+    return np.convolve(out, np.ones(k, dtype=np.float32) / k, mode="same")
+
+
+def _art_spans(art: np.ndarray, a: int, b: int, thr: float, gap: int, min_h: int) -> list[tuple[int, int]]:
+    """Partes de [a, b) que são desenho de verdade (corta fora balões e textos soltos)."""
+    spans = []
+    for s, e in _runs(art[a:b] >= thr, True):
+        s, e = s + a, e + a
+        if spans and s - spans[-1][1] <= gap:
+            spans[-1] = (spans[-1][0], e)
+        else:
+            spans.append((s, e))
+    return [(max(a, s - 6), min(b, e + 6)) for s, e in spans if e - s >= min_h]
+
+
 def detect_panels(strip: Image.Image, min_gap: int = 10, min_panel: int = 150,
-                  tol: float = 6.0, trim_sides: bool = True, max_ratio: float = 1.8) -> list[dict]:
+                  tol: float = 6.0, trim_sides: bool = True, max_ratio: float = 1.8,
+                  skip_text: bool = True, art_thr: float = 0.12) -> list[dict]:
     """Encontra quadros separados por faixas de cor uniforme (calhas). Pedaços mais altos
     que max_ratio x largura (vários quadros num fundo escuro ou em degradê) são divididos
     nas linhas mais vazias, pra cada cena ter um quadro de tamanho bom pro vídeo."""
@@ -119,13 +151,20 @@ def detect_panels(strip: Image.Image, min_gap: int = 10, min_panel: int = 150,
     W = strip.width
     act = _activity(gray)
     quiet = max(1.0, float(np.percentile(act, 20)) * 1.2)
+    art = _art_rows(np.asarray(strip))
     pieces: list[tuple[int, int]] = []
     for y0, y1 in merged:
-        y0, y1 = _trim_quiet(act, y0, y1, quiet)
-        for a, b in _split_tall(act, y0, y1, int(W * max_ratio), int(W * 0.45)):
-            a, b = _trim_quiet(act, a, b, quiet)
-            if b - a >= min_panel // 2:
-                pieces.append((a, b))
+        for s0, s1 in (_art_spans(art, y0, y1, art_thr, 40, max(min_panel // 2, int(W * 0.2))) if skip_text else [(y0, y1)]):
+            s0, s1 = _trim_quiet(act, s0, s1, quiet)
+            for a, b in _split_tall(act, s0, s1, int(W * max_ratio), int(W * 0.45)):
+                a, b = _trim_quiet(act, a, b, quiet)
+                if b - a < min_panel // 2:
+                    continue
+                # tira fina logo depois de outra (um balão dividiu o quadro): junta de volta
+                if pieces and a - pieces[-1][1] < 60 and (b - a < W * 0.3 or pieces[-1][1] - pieces[-1][0] < W * 0.3):
+                    pieces[-1] = (pieces[-1][0], b)
+                else:
+                    pieces.append((a, b))
 
     boxes = []
     for y0, y1 in pieces:

@@ -1,9 +1,8 @@
 {
-  "version": "2.12.2",
+  "version": "2.13.0",
   "notes": [
-    "Tela de postagem do TikTok no padrão exigido pelo TikTok: conta, quem pode ver, comentários/dueto/stitch, conteúdo comercial e aviso de música",
-    "Prévia do vídeo antes de agendar",
-    "Status do TikTok acompanhado até aparecer no perfil"
+    "Recortes só dos desenhos: balões de fala e caixas de texto soltos não viram mais cena",
+    "Balões que ficam na borda de fora do quadro são cortados fora"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -13,7 +12,7 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "0e9863d632419847011cc1ba2e4126713cfd3af8ed88fb81038f3024429f4f65"
+      "sha256": "4b53c0e9541c52061fe5574af1bc759d96ab6c2b1f42a3a3bdad20cb1a3a15b5"
     },
     {
       "path": "backend/core/__init__.py",
@@ -103,7 +102,7 @@
     {
       "path": "backend/core/panels.py",
       "url": "../backend/core/panels.py",
-      "sha256": "14293d026e87cad299e634be646f7e410c6f162214d7f91227e9b536b233e3e4"
+      "sha256": "cd98c01ed7f5346bcf72b745168169cd5ce347a28a45b2e97bab3244168fbb0c"
     },
     {
       "path": "backend/core/promo.py",
@@ -178,7 +177,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "c7b2644f66f7ce2de79b6af8e4d6ce7be7f42991f586e4b862459ddb3a6e4575"
+      "sha256": "0a2f41f45ce1a67504c4ee354fb21ae3485bfa5c788410ac4ab8620bc881d145"
     },
     {
       "path": "app/preload.js",
