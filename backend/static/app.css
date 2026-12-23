@@ -617,3 +617,17 @@ td.c-img img { width: 76px; height: 96px; }
 
 .adv { margin: 10px 0; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
 .adv summary { cursor: pointer; color: var(--muted); font-weight: 600; margin-bottom: 6px; }
+
+/* TikTok na tela de agendar */
+.pprev { width: 100%; max-height: 220px; margin-top: 8px; border-radius: var(--r-sm); background: #000; }
+.ttbox { border: 1px solid var(--line); border-radius: var(--r); padding: 14px; margin: 4px 0 14px; background: var(--surface-2, var(--surface)); }
+.tthead { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.tthead img { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; }
+.tthead b { display: block; font-weight: 650; }
+.tthead span { color: var(--muted); font-size: 12px; }
+.tt-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.tt-row .check { margin: 0; flex: 1; min-width: 120px; }
+.tt-i.off { opacity: .45; cursor: not-allowed; }
+.tt-com { margin: 10px 0 4px; }
+.tt-consent { margin-top: 12px; }
+.hint.bad { color: var(--bad); }

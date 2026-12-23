@@ -78,9 +78,13 @@ def pkce_challenge(state: str) -> str:
 def exchange(platform: str, creds: dict, code: str, redirect: str, state: str = "") -> dict:
     """Troca o código do login por tokens e descobre o nome do canal."""
     now = time.time()
+    srv = creds.get("server")
     if platform == "youtube":
-        t = _form(URLS["g_token"], {"code": code, "client_id": creds["client_id"], "client_secret": creds["client_secret"],
-                                    "redirect_uri": redirect, "grant_type": "authorization_code"})
+        if srv:
+            t = _req(srv.rstrip("/") + "/google/token", {"code": code}, method="POST")
+        else:
+            t = _form(URLS["g_token"], {"code": code, "client_id": creds["client_id"], "client_secret": creds["client_secret"],
+                                        "redirect_uri": redirect, "grant_type": "authorization_code"})
         ch = {"platform": "youtube", "access": t["access_token"], "refresh": t.get("refresh_token", ""),
               "expires": now + int(t.get("expires_in", 3600)) - 60}
         info = _req(URLS["yt_api"] + "/channels?part=snippet&mine=true", headers={"Authorization": f"Bearer {ch['access']}"})
@@ -90,9 +94,13 @@ def exchange(platform: str, creds: dict, code: str, redirect: str, state: str = 
         ch.update(id=items[0]["id"], name=items[0]["snippet"]["title"],
                   avatar=((items[0]["snippet"].get("thumbnails") or {}).get("default") or {}).get("url", ""))
         return ch
-    t = _form(URLS["tt_api"] + "/oauth/token/", {"client_key": creds["client_id"], "client_secret": creds["client_secret"],
-                                                  "code": code, "grant_type": "authorization_code", "redirect_uri": redirect,
-                                                  "code_verifier": _verifiers.pop(state, "")})
+    verifier = _verifiers.pop(state, "")
+    if srv:
+        t = _req(srv.rstrip("/") + "/tiktok/token", {"code": code, "code_verifier": verifier}, method="POST")
+    else:
+        t = _form(URLS["tt_api"] + "/oauth/token/", {"client_key": creds["client_id"], "client_secret": creds["client_secret"],
+                                                      "code": code, "grant_type": "authorization_code", "redirect_uri": redirect,
+                                                      "code_verifier": verifier})
     if t.get("error"):
         raise PublishError(f"TikTok: {t.get('error_description') or t['error']}")
     ch = {"platform": "tiktok", "access": t["access_token"], "refresh": t.get("refresh_token", ""),
@@ -112,12 +120,15 @@ def refresh(ch: dict, creds: dict) -> dict:
         return ch
     if not ch.get("refresh"):
         raise PublishError(f"O login do canal {ch.get('name')} venceu. Conecte o canal de novo.")
+    srv = (creds.get("server") or "").rstrip("/")
     if ch["platform"] == "youtube":
-        t = _form(URLS["g_token"], {"client_id": creds["client_id"], "client_secret": creds["client_secret"],
-                                    "refresh_token": ch["refresh"], "grant_type": "refresh_token"})
+        t = (_req(srv + "/google/refresh", {"refresh_token": ch["refresh"]}, method="POST") if srv else
+             _form(URLS["g_token"], {"client_id": creds["client_id"], "client_secret": creds["client_secret"],
+                                     "refresh_token": ch["refresh"], "grant_type": "refresh_token"}))
     else:
-        t = _form(URLS["tt_api"] + "/oauth/token/", {"client_key": creds["client_id"], "client_secret": creds["client_secret"],
-                                                      "refresh_token": ch["refresh"], "grant_type": "refresh_token"})
+        t = (_req(srv + "/tiktok/refresh", {"refresh_token": ch["refresh"]}, method="POST") if srv else
+             _form(URLS["tt_api"] + "/oauth/token/", {"client_key": creds["client_id"], "client_secret": creds["client_secret"],
+                                                       "refresh_token": ch["refresh"], "grant_type": "refresh_token"}))
         if t.get("error"):
             raise PublishError(f"O login do TikTok venceu ({t.get('error_description') or t['error']}). Conecte de novo.")
     ch["access"] = t["access_token"]
@@ -188,22 +199,54 @@ def youtube_thumbnail(ch: dict, video_id: str, image: Path) -> None:
 
 # ------------------------------------------------------------------ TikTok
 
-def tiktok_upload(ch: dict, video: Path, title: str, progress=None, cancel=None) -> dict:
+PRIVATE_ONLY_CODES = ("unaudited_client_can_only_post_to_private_accounts",)
+
+
+def tiktok_creator(ch: dict) -> dict:
+    """Dados atuais da conta (o TikTok pede que a tela de postagem sempre use os de agora)."""
+    try:
+        info = _req(URLS["tt_api"] + "/post/publish/creator_info/query/", {}, {"Authorization": f"Bearer {ch['access']}"}, "POST")
+    except PublishError as e:
+        return {"can_post": False, "error": str(e), "nickname": ch.get("name", ""), "avatar": ch.get("avatar", ""),
+                "username": "", "privacy": [], "comment_disabled": True, "duet_disabled": True, "stitch_disabled": True, "max_duration": 0}
+    err = info.get("error") or {}
+    d = info.get("data") or {}
+    ok = err.get("code") in (None, "", "ok")
+    return {"can_post": ok, "error": "" if ok else (err.get("message") or err.get("code") or "erro"),
+            "nickname": d.get("creator_nickname") or ch.get("name", ""), "username": d.get("creator_username", ""),
+            "avatar": d.get("creator_avatar_url") or ch.get("avatar", ""), "privacy": d.get("privacy_level_options") or [],
+            "comment_disabled": bool(d.get("comment_disabled")), "duet_disabled": bool(d.get("duet_disabled")),
+            "stitch_disabled": bool(d.get("stitch_disabled")), "max_duration": int(d.get("max_video_post_duration_sec") or 0)}
+
+
+def tiktok_upload(ch: dict, video: Path, title: str, opts: dict | None = None, progress=None, cancel=None) -> dict:
+    """opts = escolhas da pessoa: privacy, comment, duet, stitch, brand_organic, brand_content."""
+    opts = opts or {}
     h = {"Authorization": f"Bearer {ch['access']}"}
-    info = _req(URLS["tt_api"] + "/post/publish/creator_info/query/", {}, h, "POST")
-    data = info.get("data") or {}
-    opts = data.get("privacy_level_options") or ["SELF_ONLY"]
-    privacy = "PUBLIC_TO_EVERYONE" if "PUBLIC_TO_EVERYONE" in opts else opts[0]
+    cr = tiktok_creator(ch)
+    if not cr["can_post"]:
+        raise PublishError(f"O TikTok não deixou postar agora: {cr['error']}. Tente de novo mais tarde.")
+    privacy = opts.get("privacy") or ("SELF_ONLY" if "SELF_ONLY" in cr["privacy"] else "")
+    if not privacy or (cr["privacy"] and privacy not in cr["privacy"]):
+        raise PublishError("A opção de quem pode ver o vídeo não está mais disponível nessa conta. Apague e agende de novo.")
+    if opts.get("brand_content") and privacy == "SELF_ONLY":
+        raise PublishError("Conteúdo de marca não pode ser postado como \"Só eu\".")
     size = video.stat().st_size
     chunk = min(size, 10 * 1024 * 1024) if size > 5 * 1024 * 1024 else size
     count = max(1, size // chunk)
     init = _req(URLS["tt_api"] + "/post/publish/video/init/", {
-        "post_info": {"title": title[:2200], "privacy_level": privacy, "disable_duet": False,
-                      "disable_comment": False, "disable_stitch": False},
+        "post_info": {"title": title[:2200], "privacy_level": privacy,
+                      "disable_comment": cr["comment_disabled"] or not opts.get("comment"),
+                      "disable_duet": cr["duet_disabled"] or not opts.get("duet"),
+                      "disable_stitch": cr["stitch_disabled"] or not opts.get("stitch"),
+                      "brand_organic_toggle": bool(opts.get("brand_organic")),
+                      "brand_content_toggle": bool(opts.get("brand_content"))},
         "source_info": {"source": "FILE_UPLOAD", "video_size": size, "chunk_size": chunk, "total_chunk_count": count},
     }, h, "POST")
     err = (init.get("error") or {})
-    if err.get("code") not in (None, "ok"):
+    if err.get("code") in PRIVATE_ONLY_CODES:
+        raise PublishError("Enquanto o TikTok não aprovar o app, só dá pra postar como \"Só eu\". Apague e agende de novo escolhendo \"Só eu\".")
+    if err.get("code") not in (None, "", "ok"):
         raise PublishError(f"TikTok: {err.get('message') or err.get('code')}")
     d = init.get("data") or {}
     up, pid = d.get("upload_url"), d.get("publish_id")
@@ -227,6 +270,13 @@ def tiktok_upload(ch: dict, video: Path, title: str, progress=None, cancel=None)
             if progress:
                 progress((i + 1) / count)
     return {"id": pid, "privacy": privacy, "private_only": privacy == "SELF_ONLY"}
+
+
+def tiktok_check(ch: dict, publish_id: str) -> tuple[str, str]:
+    r = _req(URLS["tt_api"] + "/post/publish/status/fetch/", {"publish_id": publish_id},
+             {"Authorization": f"Bearer {ch['access']}"}, "POST")
+    d = r.get("data") or {}
+    return d.get("status") or "PROCESSING_UPLOAD", d.get("fail_reason") or ""
 
 
 def tiktok_status(ch: dict, publish_id: str) -> str:

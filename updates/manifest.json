@@ -1,8 +1,9 @@
 {
-  "version": "2.12.1",
+  "version": "2.12.2",
   "notes": [
-    "Corrige a conexão com o TikTok (login de app de computador)",
-    "Prepara a conexão de um clique pro YouTube e o TikTok"
+    "Tela de postagem do TikTok no padrão exigido pelo TikTok: conta, quem pode ver, comentários/dueto/stitch, conteúdo comercial e aviso de música",
+    "Prévia do vídeo antes de agendar",
+    "Status do TikTok acompanhado até aparecer no perfil"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -12,7 +13,7 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "a65c535a9244b9abaf829deeed487c881743e7413af3517b360e7efdc7e70942"
+      "sha256": "0e9863d632419847011cc1ba2e4126713cfd3af8ed88fb81038f3024429f4f65"
     },
     {
       "path": "backend/core/__init__.py",
@@ -117,7 +118,7 @@
     {
       "path": "backend/core/publish.py",
       "url": "../backend/core/publish.py",
-      "sha256": "c2af8d0a946bb91916b976ff7a0998bdce1fc1d0c2b35dc862b057e54298bfc3"
+      "sha256": "647b4976ea325d2f2ca9aa03702ef9c7f3b26ace0cf676dc0d2b057bed1970dd"
     },
     {
       "path": "backend/core/render.py",
@@ -142,12 +143,12 @@
     {
       "path": "backend/static/app.css",
       "url": "../backend/static/app.css",
-      "sha256": "8e15a23b06682c81b98a09f05a4b09838533ae2467feec1712b43dc3428226ff"
+      "sha256": "a80612c376f19145d9f30e19ebe3973382eb1862bf1e6cef4b7b609a297959a0"
     },
     {
       "path": "backend/static/app.js",
       "url": "../backend/static/app.js",
-      "sha256": "e42cd8a359796d51785b174a47a40344454d30c7de5b3ab0d24e49e9d1f23c1c"
+      "sha256": "544f46f4449a3fe8c5bb9cdb9a5865883fdba70031e0e7d857faf3ddb1e16416"
     },
     {
       "path": "backend/static/icon.png",
@@ -177,7 +178,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "9cf01234c53b0b75615eb1e7b640c7251273858e4f6e0f8ad635b051edac1d24"
+      "sha256": "c7b2644f66f7ce2de79b6af8e4d6ce7be7f42991f586e4b862459ddb3a6e4575"
     },
     {
       "path": "app/preload.js",

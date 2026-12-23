@@ -26,7 +26,7 @@ from PIL import Image
 
 from core import capcut, importer, panels, promo, providers, publish, render, script_ai, tts, webart
 
-VERSION = "2.12.1"
+VERSION = "2.12.2"
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("RECAP_DATA") or ROOT / "projetos")
 SETTINGS = Path(os.environ.get("RECAP_CONFIG") or ROOT / "config.json")
@@ -2075,7 +2075,32 @@ def creds_for(platform: str) -> dict:
     own = load_channels()["creds"].get(platform) or {}
     if own.get("client_id") and own.get("client_secret"):
         return own
-    return _read_json(BUILTIN_APPS, {}).get(platform) or {}
+    b = _read_json(BUILTIN_APPS, {})
+    srv = b.get("server")
+    if srv:
+        cfg = _server_config(srv)
+        cid = (cfg.get(platform) or {}).get("client_id")
+        if cid:
+            return {"client_id": cid, "server": srv}
+    return b.get(platform) or {}
+
+
+_srv_cache: dict = {}
+
+
+def _server_config(srv: str) -> dict:
+    """Pega no servidor do Recap Studio os IDs públicos dos apps oficiais (com cache de 10 min)."""
+    hit = _srv_cache.get(srv)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    try:
+        import urllib.request  # noqa: PLC0415
+        with urllib.request.urlopen(urllib.request.Request(srv.rstrip("/") + "/config", headers={"User-Agent": "RecapStudio"}), timeout=10) as r:
+            cfg = json.loads(r.read())
+    except Exception:  # noqa: BLE001
+        cfg = hit[1] if hit else {}
+    _srv_cache[srv] = (time.time(), cfg)
+    return cfg
 
 
 def channels_public() -> list[dict]:
@@ -2106,7 +2131,8 @@ def channels_get():
     d = load_channels()
     return {"channels": channels_public(), "redirect": REDIRECT,
             "creds": {k: {"client_id": v.get("client_id", ""), "has_secret": bool(v.get("client_secret"))} for k, v in d["creds"].items()},
-            "builtin": {k: bool((_read_json(BUILTIN_APPS, {}).get(k) or {}).get("client_id")) for k in ("youtube", "tiktok")},
+            "builtin": {k: bool(not (d["creds"].get(k) or {}).get("client_secret") and creds_for(k).get("client_id")) or
+                        bool((_read_json(BUILTIN_APPS, {}).get(k) or {}).get("client_id")) for k in ("youtube", "tiktok")},
             "pending": _oauth.get("result")}
 
 
@@ -2197,11 +2223,38 @@ def html_escape(s: str) -> str:
 def channels_connect(body: dict):
     plat = body.get("platform")
     cr = creds_for(plat or "")
-    if not cr.get("client_id") or not cr.get("client_secret"):
+    if not cr.get("client_id") or not (cr.get("client_secret") or cr.get("server")):
         raise HTTPException(400, "Essa conexão ainda não está liberada nesta versão. Em Avançado dá pra usar um app próprio.")
     state = publish.new_state()
     _oauth_server(plat, state)
     return {"url": publish.auth_url(plat, cr["client_id"], REDIRECT, state)}
+
+
+@app.get("/api/channels/{cid}/tiktok")
+def channel_tiktok_info(cid: str):
+    d = load_channels()
+    ch = next((c for c in d["channels"] if c["id"] == cid and c["platform"] == "tiktok"), None)
+    if not ch:
+        raise HTTPException(404, "Canal não encontrado.")
+    try:
+        new = publish.refresh(ch, creds_for("tiktok"))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, str(e)) from None
+    if new is not ch:
+        d["channels"] = [new if c["id"] == cid else c for c in d["channels"]]
+        save_channels(d)
+    return publish.tiktok_creator(new)
+
+
+VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm"}
+
+
+@app.get("/api/localvideo")
+def local_video(path: str):
+    f = Path(path)
+    if f.suffix.lower() not in VIDEO_EXT or not f.is_file():
+        raise HTTPException(404)
+    return FileResponse(f, media_type="video/mp4" if f.suffix.lower() != ".webm" else "video/webm")
 
 
 @app.delete("/api/channels/{cid}")
@@ -2236,6 +2289,17 @@ def posts_add(body: dict):
         raise HTTPException(400, "Escreva o título do vídeo.")
     when = float(body.get("when") or time.time())
     thumb = body.get("thumb") or ""
+    tt = body.get("tiktok") or {}
+    for t in targets:
+        if chs[t]["platform"] != "tiktok":
+            continue
+        o = tt.get(t) or {}
+        if not o.get("privacy"):
+            raise HTTPException(400, "Escolha quem pode ver o vídeo no TikTok.")
+        if o.get("brand_content") and o["privacy"] == "SELF_ONLY":
+            raise HTTPException(400, "Conteúdo de marca não pode ser \"Só eu\".")
+        if not o.get("consent"):
+            raise HTTPException(400, "Confirme o aviso do TikTok antes de agendar.")
     made = []
     with _pub_lock:
         ps = load_posts()
@@ -2245,6 +2309,9 @@ def posts_add(body: dict):
                  "when": when, "kind": body.get("kind") or "video", "thumb": thumb if thumb and Path(thumb).is_file() else "",
                  "status": "aguardando", "progress": 0.0, "message": "", "url": "", "created": time.time(),
                  "slug": body.get("slug") or ""}
+            if chs[t]["platform"] == "tiktok":
+                o = tt.get(t) or {}
+                p["tiktok"] = {k: o.get(k) for k in ("privacy", "comment", "duet", "stitch", "brand_organic", "brand_content")}
             ps.append(p)
             made.append(p)
         save_posts(ps)
@@ -2280,6 +2347,29 @@ def _due(p: dict, plat: str) -> bool:
     return p["status"] == "aguardando" and (plat == "youtube" or p["when"] <= time.time())
 
 
+def _tiktok_poll(chs: dict) -> None:
+    """Confere no TikTok se os vídeos enviados já apareceram no perfil."""
+    for p in load_posts():
+        if p.get("status") != "processando" or not p.get("publish_id"):
+            continue
+        ch = chs.get(p["channel"])
+        if not ch:
+            continue
+        try:
+            st, why = publish.tiktok_check(publish.refresh(ch, creds_for("tiktok")), p["publish_id"])
+        except Exception as e:  # noqa: BLE001
+            log_error("status tiktok", e)
+            continue
+        if st == "PUBLISH_COMPLETE" or st == "SEND_TO_USER_INBOX":
+            msg = ("Publicado como \"Só eu\". Depois que o TikTok aprovar o app, dá pra postar público."
+                   if p.get("privacy") == "SELF_ONLY" else "Publicado no TikTok.")
+            update_post(p["id"], status="publicado", message=msg)
+        elif st == "FAILED":
+            update_post(p["id"], status="erro", message=f"O TikTok recusou o vídeo: {why or 'sem motivo informado'}.")
+        elif time.time() - p.get("sent", time.time()) > 3600:
+            update_post(p["id"], status="publicado", message="Enviado. O TikTok ainda não confirmou: confira no app do TikTok.")
+
+
 def _publisher() -> None:
     while True:
         _pub_wake.wait(20)
@@ -2287,6 +2377,7 @@ def _publisher() -> None:
         try:
             d = load_channels()
             chs = {c["id"]: c for c in d["channels"]}
+            _tiktok_poll(chs)
             for p in load_posts():
                 ch = chs.get(p["channel"])
                 if not ch or not _due(p, ch["platform"]):
@@ -2320,10 +2411,10 @@ def _publisher() -> None:
                         update_post(p["id"], status="agendado" if future else "publicado", progress=1.0, url=r["url"],
                                     message="O YouTube publica sozinho na hora marcada." if future else "Publicado.")
                     else:
-                        r = publish.tiktok_upload(ch, video, (p["title"] + " " + p["description"]).strip(), progress=prog, cancel=cancel)
-                        msg = ("Enviado como PRIVADO: o TikTok só libera público depois que o app for aprovado por eles."
-                               if r["private_only"] else "Publicado no TikTok.")
-                        update_post(p["id"], status="publicado", progress=1.0, message=msg)
+                        r = publish.tiktok_upload(ch, video, (p["title"] + " " + p["description"]).strip(), p.get("tiktok"),
+                                                  progress=prog, cancel=cancel)
+                        update_post(p["id"], status="processando", progress=1.0, publish_id=r["id"], privacy=r["privacy"],
+                                    sent=time.time(), message="Enviado. O TikTok pode levar alguns minutos pra processar antes de aparecer no seu perfil.")
                     stat_event("post", platform=plat, post=p["id"])
                 except Exception as e:  # noqa: BLE001
                     log_error(f"postagem {plat}", e)

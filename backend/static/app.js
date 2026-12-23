@@ -256,7 +256,7 @@ function onboarding() {
 /* ============================================================ painel */
 const fmtNum = n => Number(n).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
 const fmtWhen = t => new Date(t * 1000).toLocaleString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-const POST_STATUS = { aguardando: ['clock', 'Na fila', ''], enviando: ['upload', 'Enviando', 'accent'], agendado: ['cal', 'Agendado no YouTube', 'info'], publicado: ['check', 'Publicado', 'ok'], erro: ['alert', 'Erro', 'bad'], cancelado: ['x', 'Cancelado', ''] };
+const POST_STATUS = { aguardando: ['clock', 'Na fila', ''], enviando: ['upload', 'Enviando', 'accent'], agendado: ['cal', 'Agendado no YouTube', 'info'], processando: ['clock', 'TikTok processando', 'info'], publicado: ['check', 'Publicado', 'ok'], erro: ['alert', 'Erro', 'bad'], cancelado: ['x', 'Cancelado', ''] };
 const platIcon = p => p === 'tiktok' ? '<b class="plat tt">TikTok</b>' : '<b class="plat yt">YouTube</b>';
 
 async function showDash() {
@@ -406,7 +406,8 @@ async function postDialog(pre = {}) {
   const m = modal({ title: 'Agendar vídeo', sub: 'Escolha o vídeo que o CapCut exportou, os canais e a hora.', ic: 'cal', cls: 'wide',
     body: `<div class="mbody">
       <div class="field"><label>Vídeo</label><div style="display:flex;gap:8px"><input class="input" id="pV" readonly placeholder="Nenhum vídeo escolhido" value="${esc(video)}"><button class="btn" id="pVPick" style="flex:none">${icon('folder')} Escolher MP4</button></div>
-        <div class="hint">No CapCut, clique em Exportar e depois escolha o arquivo aqui. Também dá pra arrastar o arquivo pra esta janela.</div></div>
+        <div class="hint">No CapCut, clique em Exportar e depois escolha o arquivo aqui. Também dá pra arrastar o arquivo pra esta janela.</div>
+        <video id="pPrev" class="pprev" controls preload="metadata" hidden></video></div>
       <div class="field"><label>Tipo</label><div class="seg" id="pK"><button data-v="video" class="on">Vídeo normal</button><button data-v="short">Short / vertical</button></div></div>
       <div class="field"><label>Canais</label><div class="chips" id="pCh">${ch.channels.map(c => `<button class="chip" data-v="${esc(c.id)}">${c.platform === 'tiktok' ? 'TikTok' : 'YouTube'} · ${esc(c.name)}</button>`).join('')}</div></div>
       <div class="field"><label>Título</label><input class="input" id="pT" maxlength="100" placeholder="Título do vídeo"></div>
@@ -415,6 +416,7 @@ async function postDialog(pre = {}) {
         <div class="field"><label>Thumbnail <span class="faint" style="font-weight:500">(opcional, só YouTube)</span></label><div style="display:flex;gap:8px"><input class="input" id="pTh" readonly placeholder="Nenhuma"><button class="btn icon" id="pThPick" title="Escolher imagem">${icon('image')}</button></div></div></div>
       <div class="row2"><div class="field"><label>Quando postar</label><input class="input" type="datetime-local" id="pW" value="${local(now)}"></div>
         <div class="field"><label>&nbsp;</label><div class="seg" id="pNow"><button data-v="sched" class="on">No horário</button><button data-v="now">Agora</button></div></div></div>
+      <div id="pTT"></div>
       ${plist.length ? `<div class="field"><label>Capítulo <span class="faint" style="font-weight:500">(opcional, pro painel)</span></label><select class="select" id="pS"><option value="">Nenhum</option>${plist.map(p => `<option value="${esc(p.slug)}">${esc(p.name)}</option>`).join('')}</select></div>` : ''}
     </div>`,
     foot: `<div class="grow"></div><button class="btn" data-close>Cancelar</button><button class="btn primary" id="pGo">${icon('cal')} Agendar</button>` });
@@ -423,23 +425,107 @@ async function postDialog(pre = {}) {
   if (ch.channels.length === 1) picked.add(ch.channels[0].id);
   const paint = () => $$('#pCh .chip', el).forEach(b => b.classList.toggle('on', picked.has(b.dataset.v)));
   paint();
-  $$('#pCh .chip', el).forEach(b => b.onclick = () => { picked.has(b.dataset.v) ? picked.delete(b.dataset.v) : picked.add(b.dataset.v); paint(); });
+  $$('#pCh .chip', el).forEach(b => b.onclick = () => { picked.has(b.dataset.v) ? picked.delete(b.dataset.v) : picked.add(b.dataset.v); paint(); renderTT(); });
+  const tt = ttPanel(el, ch.channels, picked, () => duration);
+  const renderTT = tt.render;
+  let duration = 0;
+  const preview = () => { const v = $('#pPrev', el); if (!video) { v.hidden = true; return; } v.hidden = false; v.src = '/api/localvideo?path=' + encodeURIComponent(video); v.onloadedmetadata = () => { duration = v.duration || 0; renderTT(true); }; };
+  renderTT(); if (video) preview();
   $$('#pK button', el).forEach(b => b.onclick = () => { kind = b.dataset.v; $$('#pK button', el).forEach(x => x.classList.toggle('on', x === b)); });
   $$('#pNow button', el).forEach(b => b.onclick = () => { nowMode = b.dataset.v === 'now'; $$('#pNow button', el).forEach(x => x.classList.toggle('on', x === b)); $('#pW', el).disabled = nowMode; });
-  $('#pVPick', el).onclick = async () => { if (!D) { toast('Disponível no app instalado.'); return; } const p = await (D.pickVideo ? D.pickVideo() : D.pickAudio()); if (p.length) { video = p[0]; $('#pV', el).value = video; if (!$('#pT', el).value) $('#pT', el).value = video.split(/[\\/]/).pop().replace(/\.[^.]+$/, ''); } };
+  $('#pVPick', el).onclick = async () => { if (!D) { toast('Disponível no app instalado.'); return; } const p = await (D.pickVideo ? D.pickVideo() : D.pickAudio()); if (p.length) { video = p[0]; $('#pV', el).value = video; preview(); if (!$('#pT', el).value) $('#pT', el).value = video.split(/[\\/]/).pop().replace(/\.[^.]+$/, ''); } };
   $('#pThPick', el).onclick = async () => { if (!D) return; const p = await D.pickImages(); if (p.length) { thumb = p[0]; $('#pTh', el).value = thumb; } };
   el.ondragover = e => e.preventDefault();
-  el.ondrop = e => { e.preventDefault(); const f = [...e.dataTransfer.files][0]; if (f && D) { video = D.pathForFile(f); $('#pV', el).value = video; } };
+  el.ondrop = e => { e.preventDefault(); const f = [...e.dataTransfer.files][0]; if (f && D) { video = D.pathForFile(f); $('#pV', el).value = video; preview(); } };
   $('#pGo', el).onclick = async () => {
     const when = nowMode ? Date.now() / 1000 : new Date($('#pW', el).value).getTime() / 1000;
     if (!video) { toast('Escolha o vídeo.', 'bad'); return; }
     if (!picked.size) { toast('Escolha pelo menos um canal.', 'bad'); return; }
     if (!nowMode && !(when > Date.now() / 1000 - 60)) { toast('Escolha uma data no futuro.', 'bad'); return; }
+    const ttErr = tt.problem(); if (ttErr) { toast(ttErr, 'bad'); return; }
     try {
-      const r = await post('/api/posts', { video, channels: [...picked], title: $('#pT', el).value, description: $('#pD', el).value, tags: $('#pTg', el).value, thumb, when, kind, slug: $('#pS', el) ? $('#pS', el).value : '' });
+      const r = await post('/api/posts', { video, channels: [...picked], title: $('#pT', el).value, description: $('#pD', el).value, tags: $('#pTg', el).value, thumb, when, kind, slug: $('#pS', el) ? $('#pS', el).value : '', tiktok: tt.values() });
       m.close(); toast(`${r.posts.length === 1 ? 'Postagem agendada' : r.posts.length + ' postagens agendadas'}.`, 'ok'); showPosts();
     } catch (e) { toast(e.message, 'bad'); }
   };
+}
+
+/* TikTok: a tela de postagem segue as regras do TikTok (conta atual, privacidade sem padrão,
+   interações desligadas por padrão, divulgação comercial e aviso de música). */
+const TT_PRIV = { PUBLIC_TO_EVERYONE: 'Todo mundo', MUTUAL_FOLLOW_FRIENDS: 'Amigos (vocês se seguem)', FOLLOWER_OF_CREATOR: 'Seguidores', SELF_ONLY: 'Só eu' };
+const TT_MUSIC = 'https://www.tiktok.com/legal/page/global/music-usage-confirmation/en';
+const TT_BC = 'https://www.tiktok.com/legal/page/global/bc-policy/en';
+function ttPanel(el, channels, picked, getDur) {
+  const info = {}, st = {};
+  const box = () => $('#pTT', el);
+  const fmt = s => s >= 60 ? `${Math.floor(s / 60)} min${s % 60 ? ' ' + (s % 60) + ' s' : ''}` : `${s} s`;
+  const ids = () => channels.filter(c => c.platform === 'tiktok' && picked.has(c.id)).map(c => c.id);
+  function block(c) {
+    const i = info[c.id], s = st[c.id] || (st[c.id] = { privacy: '', comment: false, duet: false, stitch: false, commercial: false, brand_organic: false, brand_content: false });
+    if (!i) return `<div class="ttbox"><div class="tthead"><b>TikTok · ${esc(c.name)}</b><span>Carregando dados da conta...</span></div></div>`;
+    if (i.failed) return `<div class="ttbox"><div class="callout bad">${icon('alert')}<div><b>Não consegui ler a conta ${esc(c.name)}</b><span>${esc(i.failed)}</span></div></div></div>`;
+    if (!i.can_post) return `<div class="ttbox"><div class="callout bad">${icon('alert')}<div><b>O TikTok não deixa postar nessa conta agora</b><span>${esc(i.error || '')} Tente de novo mais tarde.</span></div></div></div>`;
+    const dur = getDur(), long = i.max_duration && dur > i.max_duration;
+    const cb = (k, lab, dis) => `<label class="check tt-i${dis ? ' off' : ''}" ${dis ? 'title="Desligado nas configurações da sua conta do TikTok"' : ''}><input type="checkbox" data-k="${k}" ${s[k] && !dis ? 'checked' : ''} ${dis ? 'disabled' : ''}><div><b>${lab}</b></div></label>`;
+    const label = s.brand_content ? 'Seu vídeo vai ser marcado como "Parceria paga".' : s.brand_organic ? 'Seu vídeo vai ser marcado como "Conteúdo promocional".' : '';
+    return `<div class="ttbox" data-c="${esc(c.id)}">
+      <div class="tthead">${i.avatar ? `<img src="${esc(i.avatar)}" alt="">` : ''}<div><b>Postando no TikTok como ${esc(i.nickname)}</b><span>${i.username ? '@' + esc(i.username) + ' · ' : ''}${i.max_duration ? 'vídeos de até ' + fmt(i.max_duration) : ''}</span></div></div>
+      ${long ? `<div class="callout bad">${icon('alert')}<div><b>Vídeo longo demais pra essa conta</b><span>Ele tem ${fmt(Math.round(dur))} e o TikTok aceita até ${fmt(i.max_duration)} aqui.</span></div></div>` : ''}
+      <div class="field"><label>Quem pode ver este vídeo</label><select class="select" data-k="privacy"><option value="" ${s.privacy ? '' : 'selected'} disabled>Escolha...</option>
+        ${i.privacy.map(p => { const no = p === 'SELF_ONLY' && s.brand_content; return `<option value="${p}" ${s.privacy === p ? 'selected' : ''} ${no ? 'disabled title="Conteúdo de marca não pode ser privado."' : ''}>${TT_PRIV[p] || p}${no ? ' (não vale pra conteúdo de marca)' : ''}</option>`; }).join('')}</select></div>
+      <div class="field"><label>Deixar as pessoas</label><div class="tt-row">${cb('comment', 'Comentar', i.comment_disabled)}${cb('duet', 'Fazer dueto', i.duet_disabled)}${cb('stitch', 'Fazer stitch', i.stitch_disabled)}</div></div>
+      <div class="toggle-row"><div><b>Divulgar conteúdo comercial</b><span>Ligue se este vídeo promove você, uma marca, um produto ou um serviço.</span></div><label class="switch"><input type="checkbox" data-k="commercial" ${s.commercial ? 'checked' : ''}><i></i></label></div>
+      ${s.commercial ? `<div class="tt-com">
+        <label class="check"><input type="checkbox" data-k="brand_organic" ${s.brand_organic ? 'checked' : ''}><div><b>Sua marca</b><span>Você está promovendo você mesmo ou o seu próprio negócio.</span></div></label>
+        <label class="check"><input type="checkbox" data-k="brand_content" ${s.brand_content ? 'checked' : ''}><div><b>Conteúdo de marca</b><span>Você está promovendo outra marca ou um terceiro.</span></div></label>
+        ${label ? `<div class="hint">${label}</div>` : `<div class="hint bad">Diga se o vídeo promove você, um terceiro ou os dois.</div>`}</div>` : ''}
+      <div class="hint tt-consent">Ao agendar, você concorda com ${s.commercial && s.brand_content ? `a <a href="#" class="link" data-url="${TT_BC}">Política de Conteúdo de Marca</a> e ` : ''}a <a href="#" class="link" data-url="${TT_MUSIC}">Confirmação de Uso de Música</a> do TikTok. Depois do envio, o TikTok pode levar alguns minutos pra processar antes do vídeo aparecer no seu perfil.</div>
+    </div>`;
+  }
+  function wire() {
+    $$('.ttbox[data-c]', box()).forEach(b => {
+      const s = st[b.dataset.c];
+      $$('[data-k]', b).forEach(inp => inp.onchange = () => {
+        const k = inp.dataset.k;
+        s[k] = inp.type === 'checkbox' ? inp.checked : inp.value;
+        if (k === 'commercial' && !s.commercial) { s.brand_organic = false; s.brand_content = false; }
+        if (k === 'brand_content' && s.brand_content && s.privacy === 'SELF_ONLY') { s.privacy = ''; toast('Conteúdo de marca não pode ser "Só eu". Escolha outra opção de quem pode ver.'); }
+        draw();
+      });
+    });
+    $$('[data-url]', box()).forEach(a => a.onclick = e => { e.preventDefault(); D ? D.openExternal(a.dataset.url) : window.open(a.dataset.url); });
+  }
+  function draw() {
+    const list = channels.filter(c => c.platform === 'tiktok' && picked.has(c.id));
+    box().innerHTML = list.map(block).join('');
+    wire();
+  }
+  function render() {
+    draw();
+    ids().filter(id => !info[id]).forEach(id => {
+      info[id] = null;
+      api(`/api/channels/${encodeURIComponent(id)}/tiktok`).then(r => { info[id] = r; draw(); }).catch(e => { info[id] = { failed: e.message }; draw(); });
+    });
+  }
+  function problem() {
+    for (const id of ids()) {
+      const i = info[id], s = st[id] || {}, name = (channels.find(c => c.id === id) || {}).name;
+      if (!i) return 'Espere carregar os dados da conta do TikTok.';
+      if (i.failed) return `Não consegui ler a conta ${name} do TikTok.`;
+      if (!i.can_post) return `O TikTok não deixa postar na conta ${name} agora.`;
+      if (i.max_duration && getDur() > i.max_duration) return 'O vídeo é mais longo do que o TikTok aceita nessa conta.';
+      if (!s.privacy) return 'Escolha quem pode ver o vídeo no TikTok.';
+      if (s.commercial && !s.brand_organic && !s.brand_content) return 'Diga se o vídeo promove você, um terceiro ou os dois.';
+      if (s.brand_content && s.privacy === 'SELF_ONLY') return 'Conteúdo de marca não pode ser "Só eu".';
+    }
+    return '';
+  }
+  function values() {
+    const o = {};
+    for (const id of ids()) { const s = st[id]; o[id] = { privacy: s.privacy, comment: s.comment, duet: s.duet, stitch: s.stitch, brand_organic: s.commercial && s.brand_organic, brand_content: s.commercial && s.brand_content, consent: true }; }
+    return o;
+  }
+  return { render, problem, values };
 }
 
 /* ============================================================ início */
