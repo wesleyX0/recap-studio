@@ -105,7 +105,10 @@ def _art_rows(rgb: np.ndarray) -> np.ndarray:
         mx, mn = c.max(axis=2), c.min(axis=2)
         white = (mn > 222) & (mx - mn < 26)
         black = mx < 34
-        out[s:s + 2048] = (not_bg & ~white & ~black).mean(axis=1)
+        frac = (not_bg & ~white & ~black).mean(axis=1)
+        # cena escura (muito preto e quase nada de branco) também é desenho
+        bk, wh = (not_bg & black).mean(axis=1), (not_bg & white).mean(axis=1)
+        out[s:s + 2048] = np.where((bk > 0.4) & (wh < 0.08), np.maximum(frac, bk), frac)
     k = 31
     return np.convolve(out, np.ones(k, dtype=np.float32) / k, mode="same")
 
@@ -155,6 +158,23 @@ def detect_panels(strip: Image.Image, min_gap: int = 10, min_panel: int = 150,
     pieces: list[tuple[int, int]] = []
     for y0, y1 in merged:
         for s0, s1 in (_art_spans(art, y0, y1, art_thr, 40, max(min_panel // 2, int(W * 0.2))) if skip_text else [(y0, y1)]):
+            if skip_text:
+                # balão encostado no quadro (sem calha entre os dois): leva o balão inteiro
+                # em vez de cortar o texto no meio
+                lim = int(W * 0.4)
+                a0, b0 = s0, s1
+                while s0 > y0 and not blank[s0 - 1] and a0 - s0 < lim:
+                    s0 -= 1
+                if a0 - s0 >= lim:  # balão grande demais: começa depois dele
+                    s0 = a0
+                    while s0 < s1 - W * 0.3 and art[s0] < 0.35:
+                        s0 += 1
+                while s1 < y1 and not blank[s1] and s1 - b0 < lim:
+                    s1 += 1
+                if s1 - b0 >= lim:
+                    s1 = b0
+                    while s1 > s0 + W * 0.3 and art[s1 - 1] < 0.35:
+                        s1 -= 1
             s0, s1 = _trim_quiet(act, s0, s1, quiet)
             for a, b in _split_tall(act, s0, s1, int(W * max_ratio), int(W * 0.45)):
                 a, b = _trim_quiet(act, a, b, quiet)

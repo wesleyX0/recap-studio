@@ -1,8 +1,9 @@
 {
-  "version": "2.13.0",
+  "version": "2.13.1",
   "notes": [
     "Recortes só dos desenhos: balões de fala e caixas de texto soltos não viram mais cena",
-    "Balões que ficam na borda de fora do quadro são cortados fora"
+    "Balão encostado no quadro não é mais cortado no meio do texto",
+    "Cenas bem escuras não são mais puladas"
   ],
   "min_shell": "2.0.0",
   "installer": {
@@ -12,7 +13,7 @@
     {
       "path": "backend/app.py",
       "url": "../backend/app.py",
-      "sha256": "4b53c0e9541c52061fe5574af1bc759d96ab6c2b1f42a3a3bdad20cb1a3a15b5"
+      "sha256": "1451e072e416acfb623dceb638739a873d53bfd605b0422a5f0b2af5ea0fe13d"
     },
     {
       "path": "backend/core/__init__.py",
@@ -102,7 +103,7 @@
     {
       "path": "backend/core/panels.py",
       "url": "../backend/core/panels.py",
-      "sha256": "cd98c01ed7f5346bcf72b745168169cd5ce347a28a45b2e97bab3244168fbb0c"
+      "sha256": "baac75c6f865c15990d3dc8c56b7bf680c8c1fa4bc7d418e4a20faac15ed0053"
     },
     {
       "path": "backend/core/promo.py",
@@ -177,7 +178,7 @@
     {
       "path": "app/package.json",
       "url": "../app/package.json",
-      "sha256": "0a2f41f45ce1a67504c4ee354fb21ae3485bfa5c788410ac4ab8620bc881d145"
+      "sha256": "0586a3c00dda38cb6a7da1e13253ab7676c85bf5c781e67664cd6053786c9e2e"
     },
     {
       "path": "app/preload.js",
